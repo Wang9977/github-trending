@@ -1,0 +1,7 @@
+# Copy to .dev.vars. Never commit real secrets.
+# Only required for generating and publishing live Chinese summaries.
+AI_BASE_URL=https://api.openai.com/v1
+AI_MODEL=gpt-4o-mini
+AI_API_KEY=
+# Set a random token of at least 24 characters to enable manual sync.
+SYNC_TOKEN=

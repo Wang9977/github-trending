@@ -12,7 +12,7 @@
 - 每天 **09:00 触发采集更新**，完成后发布；这不等于保证 09:00:00 数据已经刷新。
 - 第一版只做 GitHub Trending 的「今日、全部语言」榜单，不做登录、评论等社区功能。
 
-本文仅为技术方案，尚未开始代码实现。
+本文为完整产品的目标方案。仓库现已提供可本地运行的 Demo，启动方法、已实现能力及与生产方案的差异见 [README](./README.md)。
 
 ## 二、第一版功能范围
 
@@ -66,11 +66,13 @@
 
 ### 1. 数据来源
 
-采集 [GitHub Trending 今日榜单](https://github.com/trending?since=daily)，以页面顺序为准，不自行重新排名。
+目标方案采集 [GitHub Trending 今日榜单](https://github.com/trending?since=daily)，以页面顺序为准，不自行重新排名。
+
+Demo 优先接入 [isboyjc/github-trending-api](https://github.com/isboyjc/github-trending-api) 的免费社区 JSON，以降低验证成本；该源由第三方采集、定时发布，并非 GitHub 官方接口，09:00 拉取不保证获得 09:00 刚采集的数据。正式上线前应评估自采主源和第三方备用源，并完成新鲜度及一致性验收。
 
 需要注意：
 
-- GitHub 常规 REST／GraphQL API 没有直接提供官方 Trending 排名的接口，因此需要解析公开页面。
+- GitHub 常规 REST／GraphQL API 没有直接提供官方 Trending 排名的接口，通常需要自行解析公开页面或读取第三方采集结果。
 - **不能用「搜索仓库后按 Star 排序」冒充 Trending。**
 - 「今日榜单」是 GitHub 的 `daily` 统计窗口，不应解释为北京时间昨天 00:00–24:00 的新增 Star 排名。
 - 保存的是每天早晨采集时的榜单快照，不代表 GitHub 当天唯一或最终榜单。
