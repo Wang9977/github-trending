@@ -80,7 +80,7 @@ function ProjectCard({ item }: { item: Repository }) {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<Mode>("demo");
+  const [mode, setMode] = useState<Mode>("live");
   const [date, setDate] = useState("");
   const [dates, setDates] = useState<string[]>([]);
   const [data, setData] = useState<TrendingResponse | null>(null);

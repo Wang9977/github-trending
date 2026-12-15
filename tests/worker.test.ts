@@ -72,6 +72,18 @@ test("concurrent sync requests acquire only one lease", async () => {
   assert.deepEqual(results.map((result) => result.status).sort(), ["published", "skipped"]);
 });
 
+test("default APIs return the published live snapshot and its history", async () => {
+  await syncSnapshot(env, now, source());
+  const response = await handleRequest(new Request("https://demo.test/api/trending"), env);
+  const body = await response.json<{ snapshot: { status: string; source: string; items: { summary: string }[] } }>();
+  assert.equal(response.status, 200);
+  assert.equal(body.snapshot.status, "published");
+  assert.equal(body.snapshot.source, "community");
+  assert.equal(body.snapshot.items[0].summary, chinese);
+  const dates = await handleRequest(new Request("https://demo.test/api/dates"), env);
+  assert.deepEqual(await dates.json(), { dates: ["2026-12-14"] });
+});
+
 test("missing model configuration never publishes untranslated snapshots", async () => {
   await assert.rejects(() => syncSnapshot(env, now, source(now, "An English developer tool.")), /尚未配置/);
   assert.equal((await env.DB.prepare("SELECT COUNT(*) AS count FROM snapshots").first<{ count: number }>())?.count, 0);

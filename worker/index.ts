@@ -26,7 +26,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       throw new AppError("接口不存在", 404);
     }
     if (request.method !== "GET") return json({ error: "仅支持 GET 请求" }, 405);
-    const mode = url.searchParams.get("mode") ?? "demo";
+    const mode = url.searchParams.get("mode") ?? "live";
     if (mode !== "demo" && mode !== "live") throw new AppError("无效的数据模式", 400);
     const date = url.searchParams.get("date");
     if (date && !validDate(date)) throw new AppError("日期格式无效", 400);
