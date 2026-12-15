@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "github-trending-cn",
+  "account_id": "4f75c3b01bbfb10b6094aed91cac8516",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -12,8 +13,7 @@
     {
       "binding": "DB",
       "database_name": "github-trending",
-      // Local demo placeholder. Replace with your D1 UUID before deploying.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "2416927d-9d6d-43f9-bead-90ffaa31e2fe",
       "migrations_dir": "migrations"
     }
   ],

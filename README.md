@@ -2,6 +2,14 @@
 
 一个可本地运行的中文榜单 Demo，采用 React、TypeScript、Vite、Cloudflare Workers 和 D1。完整产品规划见 [技术方案](./TECHNICAL_DESIGN.md)。
 
+## 正式访问地址
+
+<https://github-trending-cn.491988016.workers.dev/>
+
+2026-12-15 已部署到用户自己的 Cloudflare 正式免费账号，并完成 D1 迁移，不再受临时账号的 60 分钟认领期限限制。演示模式和免费数据源实时预览可用。
+
+北京时间 09:00、09:05、09:10 三个定时触发器已部署。首次部署时尚未配置模型密钥和手动同步令牌：定时触发并不代表完整中文榜单已能生成，缺少有效中文简介时任务会明确失败，不发布半成品。配置模型后仍需验证首次发布及连续多日的定时执行。
+
 ## 已实现
 
 - 响应式中文首页、项目卡片、原始简介展开和 GitHub 跳转。
@@ -85,9 +93,11 @@ curl -X POST http://127.0.0.1:5173/api/admin/sync \
 
 **运行本地 Demo 不会自动部署到公网，定时任务也不会因为打开网页而运行**。正式部署需要你自己的账号、D1 数据库和模型配置：
 
+当前 [wrangler.jsonc](./wrangler.jsonc) 已绑定本项目的正式账号和 D1 数据库，同一账号后续更新不必重复创建数据库。若部署到其他账号，须先替换 `account_id`，再创建并绑定该账号中的数据库。
+
 1. `npx wrangler login`
 2. `npx wrangler d1 create github-trending`
-3. 把返回的数据库 UUID 填入 [wrangler.jsonc](./wrangler.jsonc) 的 `database_id`，替换全零本地占位值。
+3. 把返回的数据库 UUID 填入 [wrangler.jsonc](./wrangler.jsonc) 的 `database_id`；已有本项目数据库时复用现有绑定。
 4. `npx wrangler d1 migrations apply github-trending --remote`
 5. 使用 `npx wrangler secret put AI_API_KEY` 和 `npx wrangler secret put SYNC_TOKEN` 设置密钥；同样设置 `AI_BASE_URL`、`AI_MODEL`，或将这两个非敏感值放入 Worker `vars`。
 6. `npm run deploy`
