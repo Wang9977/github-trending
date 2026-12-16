@@ -322,4 +322,5 @@ test("notification admin endpoint requires authorization and schedules match dep
   await assert.rejects(() => runScheduled("invalid-cron", env, now, acceptPush), /未识别/);
   const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
   assert.deepEqual(config.triggers.crons, ["45 0 * * *", "0 1 * * *", "5 1 * * *", "10 1 * * *"]);
+  assert.ok(config.compatibility_flags.includes("fetch_redirect_error"));
 });
