@@ -7,6 +7,7 @@ export interface Env {
   AI_BASE_URL?: string;
   AI_MODEL?: string;
   SYNC_TOKEN?: string;
+  SERVERCHAN_SENDKEY?: string;
 }
 
 type SummaryEnv = Pick<Env, "AI_API_KEY" | "AI_BASE_URL" | "AI_MODEL">;

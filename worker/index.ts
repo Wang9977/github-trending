@@ -3,6 +3,7 @@ import { DEMO_DATES, demoSnapshot } from "../shared/demo";
 import type { RunStatus, Snapshot, TrendingResponse } from "../shared/types";
 import { fetchFeed, summaryConfigured, syncSnapshot } from "./service";
 import type { Env } from "./service";
+import { sendDailyNotification } from "./notifications";
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, {
@@ -14,13 +15,15 @@ function json(body: unknown, status = 200): Response {
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
-    if (url.pathname === "/api/admin/sync") {
+    if (url.pathname === "/api/admin/sync" || url.pathname === "/api/admin/notify") {
       if (request.method !== "POST") return json({ error: "仅支持 POST 请求" }, 405);
       if (!env.SYNC_TOKEN || env.SYNC_TOKEN.length < 24) throw new AppError("手动同步入口尚未配置", 503);
       if (request.headers.get("Authorization") !== `Bearer ${env.SYNC_TOKEN}`) {
         throw new AppError("没有同步权限", 401);
       }
-      return json(await syncSnapshot(env));
+      return json(url.pathname === "/api/admin/notify"
+        ? await sendDailyNotification(env)
+        : await syncSnapshot(env));
     }
     if (!["/api/trending", "/api/dates"].includes(url.pathname)) {
       throw new AppError("接口不存在", 404);
@@ -56,9 +59,24 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   }
 }
 
+export async function runScheduled(cron: string, env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
+  if (cron === "45 0 * * *") return syncSnapshot(env, now, fetcher);
+  if (cron === "0 1 * * *") return sendDailyNotification(env, now, fetcher);
+  if (cron === "5 1 * * *" || cron === "10 1 * * *") {
+    try {
+      await syncSnapshot(env, now, fetcher);
+    } catch (error) {
+      await sendDailyNotification(env, now, fetcher);
+      throw error;
+    }
+    return sendDailyNotification(env, now, fetcher);
+  }
+  throw new AppError("未识别的定时规则，未执行同步或推送", 400);
+}
+
 export default {
   fetch: handleRequest,
-  async scheduled(_event, env) {
-    await syncSnapshot(env);
+  async scheduled(event, env) {
+    await runScheduled(event.cron, env);
   },
 } satisfies ExportedHandler<Env>;
