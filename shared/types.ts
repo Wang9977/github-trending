@@ -8,6 +8,7 @@ export interface Repository {
   description: string;
   summary: string | null;
   summaryKind: SummaryKind;
+  summarySource?: "description" | "readme";
   language: string | null;
   stars: number | null;
   forks: number | null;

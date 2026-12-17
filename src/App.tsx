@@ -59,13 +59,14 @@ function ProjectCard({ item }: { item: Repository }) {
         <span className="category-tag">{item.category ?? (item.summary ? "开源项目" : "原文预览")}</span>
         <span className="summary-label">
           {item.summaryKind === "editorial" ? "人工整理 · 演示" :
-            item.summaryKind === "generated" ? "AI 中文简介" :
+            item.summaryKind === "generated" ? (item.summarySource === "readme" ? "AI 中文简介 · README" : "AI 中文简介") :
             item.summaryKind === "original" ? "原生中文简介" : "未生成摘要"}
         </span>
       </div>
       <details className="original-description">
-        <summary>查看原始简介<ChevronDown size={13} /></summary>
+        <summary>{item.summarySource === "readme" ? "查看 README 来源" : "查看原始简介"}<ChevronDown size={13} /></summary>
         <p>{item.description || "数据源未提供原始简介。"}</p>
+        {item.summarySource === "readme" && <p>中文简介依据<a href={`${item.url}#readme`} target="_blank" rel="noreferrer">项目公开 README</a>整理。</p>}
       </details>
       <div className="card-footer">
         <span className="language"><i style={{ background: languageColors[item.language ?? ""] ?? "#929b93" }} />{item.language ?? "未标注"}</span>

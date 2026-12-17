@@ -141,6 +141,57 @@ test("model summaries are cached by source content across daily snapshots", asyn
   assert.equal((await env.DB.prepare("SELECT COUNT(*) AS count FROM snapshots").first<{ count: number }>())?.count, 2);
 });
 
+test("missing descriptions use README evidence, preserve original data and refresh cache when README changes", async () => {
+  let date = now;
+  let readme = "# Project\nA course about production RAG systems.";
+  let modelCalls = 0;
+  const configured: Env = { ...env, AI_API_KEY: "test-only", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  const fetcher: typeof fetch = async (input, init) => {
+    if (String(input).endsWith("/readme")) return new Response(readme);
+    if (String(input).endsWith("/chat/completions")) {
+      modelCalls++;
+      const body = JSON.parse(String(init?.body));
+      const supplied = JSON.parse(body.messages[1].content);
+      assert.match(supplied.description, /公开 README 摘录/);
+      assert.match(supplied.description, /production RAG/);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese }) } }] });
+    }
+    return source(date, "")(input);
+  };
+  await syncSnapshot(configured, date, fetcher);
+  const row = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  assert.ok(row);
+  const snapshot: Snapshot = JSON.parse(row.payload);
+  assert.equal(snapshot.items[0].description, "");
+  assert.equal(snapshot.items[0].summarySource, "readme");
+  assert.equal(snapshot.items[0].summary, chinese);
+  date = new Date("2026-12-15T01:00:00Z");
+  await syncSnapshot(configured, date, fetcher);
+  assert.equal(modelCalls, 1);
+  readme += "\nAdditional production RAG evaluation lessons.";
+  date = new Date("2026-12-16T01:00:00Z");
+  await syncSnapshot(configured, date, fetcher);
+  assert.equal(modelCalls, 2);
+});
+
+test("unavailable README keeps the previous complete snapshot and never fabricates a summary", async () => {
+  const yesterday = new Date(now.getTime() - 86_400_000);
+  await syncSnapshot(env, yesterday, source(yesterday));
+  let modelCalls = 0;
+  const fetcher: typeof fetch = async (input) => {
+    if (String(input).endsWith("/readme")) return new Response("", { status: 404 });
+    if (String(input).endsWith("/chat/completions")) {
+      modelCalls++;
+      return Response.json({});
+    }
+    return source(now, "")(input);
+  };
+  await assert.rejects(() => syncSnapshot(env, now, fetcher), /读取公开 README 失败/);
+  const rows = await env.DB.prepare("SELECT date FROM snapshots").all<{ date: string }>();
+  assert.deepEqual(rows.results.map((row) => row.date), ["2026-12-13"]);
+  assert.equal(modelCalls, 0);
+});
+
 const pushKey = "SCT-test-only-not-a-real-key";
 const acceptPush: typeof fetch = async () => Response.json({ code: 0 });
 

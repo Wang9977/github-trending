@@ -5,7 +5,7 @@ import {
   parseCount, validDate, validSummary,
 } from "../shared/data";
 import { DEMO_DATES, demoSnapshot } from "../shared/demo";
-import { fetchFeed, generateSummary, summaryKey } from "../worker/service";
+import { fetchFeed, fetchReadmeEvidence, generateSummary, summaryKey } from "../worker/service";
 
 const now = new Date("2026-12-14T01:00:00Z");
 const sourceItem = {
@@ -122,4 +122,43 @@ test("model responses must have valid structured Chinese output", async () => {
     choices: [{ message: { content: '{"summary":"English only"}' } }],
   })), /校验/);
   await assert.rejects(() => generateSummary("owner/repo", "description", env, async () => Response.json({})), /结构异常/);
+});
+
+test("README evidence uses GitHub raw content without model credentials and removes noisy markup", async () => {
+  const evidence = await fetchReadmeEvidence("owner/repo", async (input, init) => {
+    assert.equal(String(input), "https://api.github.com/repos/owner/repo/readme");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Accept"), "application/vnd.github.raw+json");
+    assert.equal(headers.get("Authorization"), null);
+    return new Response("---\ntitle: metadata-only\n---\n# Project\n<!-- hidden-only -->\n![badge](https://example.com/image)\n<p>A course about production RAG systems.</p>\n```sh\nirrelevant-code\n```\n[Documentation](https://example.com)");
+  });
+  assert.match(evidence, /production RAG systems/);
+  assert.match(evidence, /Documentation/);
+  assert.doesNotMatch(evidence, /metadata-only|hidden-only|irrelevant-code|<p>|!\[badge\]/);
+});
+
+test("README evidence is bounded and cancels large streams instead of downloading them all", async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new TextEncoder().encode("a".repeat(1024)));
+    },
+    cancel() { cancelled = true; },
+  });
+  const evidence = await fetchReadmeEvidence("owner/repo", async () => new Response(stream));
+  assert.ok(evidence.length <= 4000);
+  assert.ok(cancelled);
+  assert.ok(pulls <= 34);
+});
+
+test("README failures, empty content and unsafe repository names are not silently accepted", async () => {
+  for (const status of [403, 404]) {
+    await assert.rejects(() => fetchReadmeEvidence("owner/repo", async () => new Response("", { status })), new RegExp(`HTTP ${status}`));
+  }
+  await assert.rejects(() => fetchReadmeEvidence("owner/repo", async () => new Response("![badge](https://example.com/image)")), /没有可用于/);
+  let calls = 0;
+  await assert.rejects(() => fetchReadmeEvidence("owner/..", async () => { calls++; return new Response(""); }), /仓库名称无效/);
+  assert.equal(calls, 0);
 });
