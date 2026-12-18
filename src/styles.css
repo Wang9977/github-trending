@@ -72,7 +72,7 @@ h1 > span { color: var(--green); margin-left: 9px; }
 .project-copy { flex: 1; margin-top: 16px; }
 .project-copy p { margin: 0; font-size: 14px; line-height: 1.9; color: #475943; overflow-wrap: anywhere; }
 .pending-summary { display: flex; align-items: center; gap: 8px; color: #8b6d2f !important; }
-.card-tags { display: flex; align-items: center; gap: 8px; margin-top: 13px; }
+.card-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
 .limited-tag { border: 1px solid #e8d8ae; border-radius: 4px; background: #fff7e2; color: #896127; padding: 3px 6px; font-size: 11px; white-space: nowrap; }
 .summary-label { font-size: 11px; color: var(--muted); }
 .original-description { margin-top: 11px; color: #617456; font-size: 12px; }
@@ -107,6 +107,30 @@ summary::-webkit-details-marker { display: none; }
 .site-footer { display: flex; align-items: center; gap: 23px; border-top: 1px solid var(--border); padding: 23px 0; font-size: 11px; color: var(--muted); }
 .site-footer > span { margin-right: auto; }
 .site-footer a { display: inline-flex; gap: 4px; align-items: center; }
+.reading-tabs { display: flex; gap: 6px; margin-top: 18px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.reading-tabs button { border: 0; border-radius: 6px; background: transparent; padding: 9px 13px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.reading-tabs button[aria-selected="true"] { background: #e8f1e0; color: var(--green); font-weight: 650; }
+.topic-filter { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--muted); font-size: 11px; }
+.topic-filter select { border: 1px solid var(--border); border-radius: 5px; background: #fffefa; color: #435b38; padding: 5px 8px; max-width: 150px; }
+.topic-filter > span { margin-left: auto; font-size: 10px; }
+.topic-tag, .discovery-tag { border-radius: 4px; padding: 3px 6px; font-size: 10px; border: 1px solid #dfe9d5; background: #f0f5e8; color: #536f42; }
+.discovery-tag { color: #176f49; border-color: #bcd6b6; background: #eaf5e3; }
+.project-context { color: #6b7359; font-size: 11px; line-height: 1.8; margin: 10px 0 0; }
+.reader-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #edf0e7; padding: 10px 0 13px; }
+.reader-actions button, .reader-actions select, .backup-actions button, .backup-actions label { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: white; padding: 7px 9px; border-radius: 5px; font-size: 11px; color: #637358; }
+.reader-actions .saved { color: var(--green); background: #edf5e6; border-color: #bfd1b1; }
+.report-link { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--green); padding-bottom: 12px; }
+.reader-settings { border: 1px solid var(--border); border-radius: 9px; padding: 20px; margin-top: 22px; background: #fffefa; }
+.reader-settings h2 { font-size: 17px; margin: 0; }
+.reader-settings p { font-size: 12px; line-height: 1.9; color: var(--muted); }
+.interest-options { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 16px 0; }
+.interest-options label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #4a6540; }
+.interest-options input { accent-color: var(--green); }
+.subscription-links { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+.subscription-links a { display: inline-flex; align-items: center; color: var(--green); font-size: 12px; gap: 4px; text-decoration: underline; text-underline-offset: 3px; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 17px; }
+.backup-actions label { cursor: pointer; max-width: 100%; }
+.backup-actions input { max-width: 165px; font-size: 10px; }
 .spinning { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
@@ -139,6 +163,10 @@ summary::-webkit-details-marker { display: none; }
   .select-field select { min-height: 38px; padding-top: 9px; padding-bottom: 9px; font-size: 11px; }
   .date-select { flex: 1.5; }
   .list-meta { font-size: 10px; padding: 11px 0; }
+  .reading-tabs { margin-top: 13px; gap: 1px; }
+  .reading-tabs button { padding: 9px 8px; font-size: 11px; flex: 1; }
+  .topic-filter > span { font-size: 9px; max-width: 45%; text-align: right; }
+  .reader-settings { padding: 17px 14px; }
   .projects-grid { grid-template-columns: 1fr; gap: 13px; }
   .project-card { padding: 18px 17px 0; }
   .project-copy p { font-size: 14px; line-height: 1.85; }

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "db:migrate": "wrangler d1 migrations apply github-trending --local",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy --keep-vars",
+    "deploy:ci": "wrangler d1 migrations apply github-trending --remote && wrangler deploy --keep-vars"
   },
   "dependencies": {
     "lucide-react": "^1.91.0",

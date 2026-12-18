@@ -15,6 +15,12 @@ export interface Repository {
   forks: number | null;
   addedStars: number | null;
   category?: string;
+  topics?: string[];
+  discovery?: {
+    isNew: boolean;
+    observedEditions: number;
+    consecutiveDays: number;
+  };
 }
 
 export interface Snapshot {
@@ -38,6 +44,21 @@ export interface TrendingResponse {
   lastRun: RunStatus | null;
   summaryConfigured: boolean;
   update: UpdateStatus;
+}
+
+export interface WeeklyProject {
+  project: Repository;
+  firstDate: string;
+  lastDate: string;
+  appearances: number;
+  bestRank: number;
+}
+
+export interface WeeklyResponse {
+  from: string;
+  to: string;
+  availableDays: number;
+  items: WeeklyProject[];
 }
 
 export interface UpdateStatus {

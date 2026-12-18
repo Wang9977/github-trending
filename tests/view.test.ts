@@ -25,7 +25,10 @@ test("short factual Chinese summaries are valid without enforcing 40 characters"
 
 test("fixed dates round-trip and explicit demo routes do not contaminate live links", () => {
   assert.equal(snapshotPath("2026-12-18"), "/?date=2026-12-18");
-  assert.deepEqual(readView("?date=2026-12-18"), { mode: "live", date: "2026-12-18", error: null });
+  assert.equal(snapshotPath("2026-12-18", "live", "all"), "/?date=2026-12-18&tab=all");
+  assert.deepEqual(readView("?date=2026-12-18"), { mode: "live", date: "2026-12-18", tab: "highlights", error: null });
+  assert.equal(readView("?date=2026-12-18&tab=weekly").tab, "weekly");
+  assert.ok(readView("?tab=invalid").error);
   assert.equal(snapshotPath("2026-12-14", "demo"), "/?mode=demo&date=2026-12-14");
   assert.equal(readView("?mode=demo").mode, "demo");
   assert.ok(readView("?mode=unknown").error);

@@ -65,9 +65,11 @@ export function needsReadme(description: string): boolean {
   return chinese > 0 ? chinese < 35 : text.length < 100 || text.split(/\s+/).length < 14;
 }
 
-export function snapshotPath(date: string, mode = "live"): string {
+export function snapshotPath(date: string, mode = "live", tab?: "all" | "weekly"): string {
   if (!validDate(date)) throw new AppError("日期格式无效", 400);
-  return `/?${new URLSearchParams(mode === "demo" ? { mode, date } : { date })}`;
+  const params = new URLSearchParams(mode === "demo" ? { mode, date } : { date });
+  if (tab) params.set("tab", tab);
+  return `/?${params}`;
 }
 
 export function normalizeFeed(input: unknown, now = new Date()): Snapshot {

@@ -205,7 +205,7 @@ test("notification is disabled without a key and rejects other key formats", asy
   assert.equal(calls, 0);
 });
 
-test("digest includes only Top 5, a full-list link and the source time", async () => {
+test("digest includes three editorial picks, original ranks, a dated link and the source time", async () => {
   await syncSnapshot(env, now, async () => Response.json({
     pubDate: now.toUTCString(),
     items: Array.from({ length: 6 }, (_, index) => ({
@@ -218,10 +218,13 @@ test("digest includes only Top 5, a full-list link and the source time", async (
   const message = digestMessage(snapshot);
   assert.ok([...message.title].length <= 32);
   assert.match(message.title, /6个项目/);
-  assert.match(message.desp, /repo-4/);
-  assert.doesNotMatch(message.desp, /repo-5/);
+  assert.match(message.desp, /repo-2/);
+  assert.doesNotMatch(message.desp, /repo-3/);
+  assert.match(message.desp, /不是 GitHub 推荐排名/);
+  assert.match(message.desp, /原榜 #/);
   assert.match(message.desp, /查看 2026-12-14 完整榜单/);
   assert.match(message.desp, /https:\/\/github-trending-cn\.491988016\.workers\.dev\/\?date=2026-12-14/);
+  assert.match(message.desp, /tab=all/);
   assert.match(message.desp, /源数据时间/);
   assert.throws(() => digestMessage({ ...snapshot, source: "demo" }), /完整性/);
 });
@@ -516,4 +519,29 @@ test("failed alert delivery never turns a failed cron into a success", async () 
   await assert.rejects(() => runScheduled("45 0 * * *", configured, now, async () => new Response("", { status: 503 })), /HTTP 503/);
   const row = await env.DB.prepare("SELECT status FROM notification_runs WHERE kind = 'admin'").first<{ status: string }>();
   assert.equal(row?.status, "unknown");
+});
+
+test("weekly and RSS endpoints require published data and reject invalid subscriptions", async () => {
+  const request = (path: string) => handleRequest(new Request(`https://demo.test${path}`), env);
+  assert.equal((await request("/api/weekly")).status, 404);
+  await syncSnapshot(env, now, source());
+  const next = new Date(now.getTime() + 86_400_000);
+  await syncSnapshot(env, next, source(next));
+  const weekly = await request("/api/weekly");
+  const body = await weekly.json<{ availableDays: number; items: { appearances: number }[] }>();
+  assert.equal(body.availableDays, 2);
+  assert.equal(body.items[0].appearances, 2);
+  const feed = await request("/api/feed?period=daily");
+  assert.equal(feed.status, 200);
+  assert.match(feed.headers.get("Content-Type") ?? "", /rss\+xml/);
+  assert.match(await feed.text(), /2026-12-15/);
+  assert.equal((await request("/api/feed?topics=invalid")).status, 400);
+  assert.equal((await request("/api/feed?period=monthly")).status, 400);
+  assert.equal((await request("/api/weekly?mode=demo")).status, 400);
+  const historical = await request("/api/trending?date=2026-12-14");
+  const history: TrendingResponse = await historical.json();
+  assert.equal(history.snapshot.items[0].discovery?.isNew, false);
+  const latest = await request("/api/trending");
+  const live: TrendingResponse = await latest.json();
+  assert.equal(live.snapshot.items[0].discovery?.consecutiveDays, 2);
 });

@@ -4,6 +4,9 @@ import type { RunStatus, Snapshot, TrendingResponse, UpdateStatus } from "../sha
 import { fetchFeed, summaryConfigured, syncSnapshot } from "./service";
 import type { Env } from "./service";
 import { sendAdminAlert, sendDailyNotification } from "./notifications";
+import { decorateSnapshot, weeklyReport } from "../shared/discovery";
+import { readHistory } from "./history";
+import { parseTopics, renderFeed } from "./feed";
 
 async function updateStatus(env: Env, now = new Date()): Promise<UpdateStatus> {
   const date = beijingDate(now);
@@ -49,7 +52,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         ? await sendDailyNotification(env)
         : await syncSnapshot(env));
     }
-    if (!["/api/trending", "/api/dates"].includes(url.pathname)) {
+    if (!["/api/trending", "/api/dates", "/api/weekly", "/api/feed"].includes(url.pathname)) {
       throw new AppError("接口不存在", 404);
     }
     if (request.method !== "GET") return json({ error: "仅支持 GET 请求" }, 405);
@@ -57,6 +60,19 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (mode !== "demo" && mode !== "live") throw new AppError("无效的数据模式", 400);
     const date = url.searchParams.get("date");
     if (date && !validDate(date)) throw new AppError("日期格式无效", 400);
+    if (url.pathname === "/api/weekly" || url.pathname === "/api/feed") {
+      if (mode === "demo") throw new AppError("演示模式不提供真实周报或订阅", 400);
+      const latest = await env.DB.prepare("SELECT date FROM snapshots ORDER BY date DESC LIMIT 1").first<{ date: string }>();
+      if (!latest) throw new AppError("还没有已发布快照，暂不能生成周报或订阅", 404);
+      const end = date ?? latest.date;
+      const snapshots = await readHistory(env.DB, end, url.pathname === "/api/feed" ? 14 : 7);
+      if (!snapshots.length) throw new AppError("该时间段没有已发布数据", 404);
+      if (url.pathname === "/api/weekly") return json(weeklyReport(snapshots, end));
+      const interests = parseTopics(url.searchParams.get("topics"));
+      return new Response(renderFeed(snapshots, url.searchParams.get("period") ?? "daily", interests, end), {
+        headers: { "Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" },
+      });
+    }
 
     if (url.pathname === "/api/dates") {
       if (mode === "demo") return json({ dates: DEMO_DATES });
@@ -66,7 +82,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (mode === "demo") {
       const snapshot = demoSnapshot(date ?? undefined);
       if (!snapshot) throw new AppError("没有该日期的演示快照", 404);
-      return json({ snapshot, lastRun: null, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
+      return json({ snapshot: decorateSnapshot(snapshot, []), lastRun: null, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
     }
     const row = date
       ? await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?").bind(date).first<{ payload: string }>()
@@ -76,7 +92,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const lastRun = date
       ? await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs WHERE day = ?").bind(date).first<RunStatus>()
       : await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs ORDER BY day DESC LIMIT 1").first<RunStatus>();
-    return json({ snapshot, lastRun, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
+    const history = await readHistory(env.DB, snapshot.date, 8);
+    return json({ snapshot: decorateSnapshot(snapshot, history), lastRun, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
   } catch (error) {
     console.error("api_error", url.pathname, error);
     return json({

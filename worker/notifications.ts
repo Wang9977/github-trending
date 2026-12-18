@@ -1,6 +1,8 @@
 import { AppError, SITE_URL, beijingDate, isRecord, snapshotPath, validSummary } from "../shared/data";
 import type { Snapshot } from "../shared/types";
 import type { Env } from "./service";
+import { decorateSnapshot, discoveryLabel, selectHighlights } from "../shared/discovery";
+import { readHistory } from "./history";
 
 type NotificationKind = "digest" | "delay" | "admin";
 type DeliveryStatus = "sending" | "sent" | "failed" | "unknown";
@@ -28,8 +30,12 @@ export function digestMessage(snapshot: Snapshot): Message {
         /^[\w.-]+\/[\w.-]+$/.test(item.name) && item.url === `https://github.com/${item.name}`)) {
     throw new AppError("中文快照完整性校验未通过，未发送早报");
   }
-  const projects = snapshot.items.slice(0, 5).map((item) =>
-    `### ${item.rank}. [${markdownText(item.name)}](${item.url})\n\n${markdownText(item.summary ?? "")}${item.summaryLimited ? "（资料有限，请查看项目原文）" : ""}`);
+  const projects = selectHighlights(snapshot.items).map((item) => {
+    const label = discoveryLabel(item);
+    const text = item.summary ?? "";
+    const brief = text.length > 85 ? `${text.slice(0, 85)}…` : text;
+    return `### [${markdownText(item.name)}](${item.url}) · 原榜 #${item.rank}${label ? ` · ${label}` : ""}\n\n${markdownText(brief)}${item.summaryLimited ? "（资料有限）" : ""}`;
+  });
   const sourceTime = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false,
@@ -37,9 +43,9 @@ export function digestMessage(snapshot: Snapshot): Message {
   return {
     title: `开源早报｜${snapshot.date}｜${snapshot.items.length}个项目`,
     desp: [
-      `今日中文榜单共 ${snapshot.items.length} 个项目，以下为 Top 5。`,
+      `今日共 ${snapshot.items.length} 个项目，为你速览其中 ${projects.length} 个。本站依据新收录、资料完整性和用途多样性整理，不是 GitHub 推荐排名。`,
       ...projects,
-      `[查看 ${snapshot.date} 完整榜单](${new URL(snapshotPath(snapshot.date), SITE_URL)})`,
+      `[查看 ${snapshot.date} 完整榜单](${new URL(snapshotPath(snapshot.date, "live", "all"), SITE_URL)})`,
       `源数据时间：${sourceTime}（北京时间）。保留 GitHub Trending 上游顺序，中文简介由模型整理。`,
     ].join("\n\n"),
   };
@@ -74,7 +80,8 @@ export async function sendDailyNotification(env: Env, now = new Date(), fetcher:
 
   const row = await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?")
     .bind(day).first<{ payload: string }>();
-  const snapshot: Snapshot | null = row ? JSON.parse(row.payload) : null;
+  const saved: Snapshot | null = row ? JSON.parse(row.payload) : null;
+  const snapshot = saved ? decorateSnapshot(saved, await readHistory(env.DB, day, 8)) : null;
   if (snapshot && snapshot.date !== day) throw new AppError("快照日期不一致，未发送早报");
   const kind: NotificationKind = snapshot ? "digest" : "delay";
   const message: Message = snapshot ? digestMessage(snapshot) : {
