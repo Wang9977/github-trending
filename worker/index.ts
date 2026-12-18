@@ -1,9 +1,26 @@
-import { AppError, validDate } from "../shared/data";
+import { AppError, beijingDate, validDate } from "../shared/data";
 import { DEMO_DATES, demoSnapshot } from "../shared/demo";
-import type { RunStatus, Snapshot, TrendingResponse } from "../shared/types";
+import type { RunStatus, Snapshot, TrendingResponse, UpdateStatus } from "../shared/types";
 import { fetchFeed, summaryConfigured, syncSnapshot } from "./service";
 import type { Env } from "./service";
-import { sendDailyNotification } from "./notifications";
+import { sendAdminAlert, sendDailyNotification } from "./notifications";
+
+async function updateStatus(env: Env, now = new Date()): Promise<UpdateStatus> {
+  const date = beijingDate(now);
+  const [snapshot, run, notification] = await Promise.all([
+    env.DB.prepare("SELECT date FROM snapshots WHERE date = ?").bind(date).first(),
+    env.DB.prepare("SELECT status FROM sync_runs WHERE day = ?").bind(date).first<{ status: string }>(),
+    env.DB.prepare("SELECT status FROM notification_runs WHERE day = ? AND kind = 'digest'")
+      .bind(date).first<{ status: "sent" | "sending" | "failed" | "unknown" }>(),
+  ]);
+  return {
+    date,
+    state: snapshot ? "ready" : run?.status === "running" ? "updating" :
+      run?.status === "failed" || now.getTime() >= new Date(`${date}T09:00:00+08:00`).getTime() ? "delayed" : "scheduled",
+    notification: notification?.status === "sent" ? "accepted" :
+      notification?.status ?? (env.SERVERCHAN_SENDKEY?.trim() ? "pending" : "disabled"),
+  };
+}
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, {
@@ -15,12 +32,19 @@ function json(body: unknown, status = 200): Response {
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
-    if (url.pathname === "/api/admin/sync" || url.pathname === "/api/admin/notify") {
-      if (request.method !== "POST") return json({ error: "仅支持 POST 请求" }, 405);
+    if (["/api/admin/sync", "/api/admin/notify", "/api/admin/status"].includes(url.pathname)) {
+      const method = url.pathname.endsWith("/status") ? "GET" : "POST";
+      if (request.method !== method) return json({ error: `仅支持 ${method} 请求` }, 405);
       if (!env.SYNC_TOKEN || env.SYNC_TOKEN.length < 24) throw new AppError("手动同步入口尚未配置", 503);
       if (request.headers.get("Authorization") !== `Bearer ${env.SYNC_TOKEN}`) {
         throw new AppError("没有同步权限", 401);
       }
+      if (method === "GET") return json({
+        update: await updateStatus(env),
+        sync: (await env.DB.prepare("SELECT day, status, started_at, attempts, error FROM sync_runs ORDER BY day DESC LIMIT 7").all()).results,
+        notifications: (await env.DB.prepare("SELECT day, kind, status, attempts, error FROM notification_runs ORDER BY day DESC LIMIT 21").all()).results,
+        adminAlertsConfigured: Boolean(env.ADMIN_SERVERCHAN_SENDKEY?.trim() || env.SERVERCHAN_SENDKEY?.trim()),
+      });
       return json(url.pathname === "/api/admin/notify"
         ? await sendDailyNotification(env)
         : await syncSnapshot(env));
@@ -42,15 +66,17 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (mode === "demo") {
       const snapshot = demoSnapshot(date ?? undefined);
       if (!snapshot) throw new AppError("没有该日期的演示快照", 404);
-      return json({ snapshot, lastRun: null, summaryConfigured: summaryConfigured(env) } satisfies TrendingResponse);
+      return json({ snapshot, lastRun: null, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
     }
     const row = date
       ? await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?").bind(date).first<{ payload: string }>()
       : await env.DB.prepare("SELECT payload FROM snapshots ORDER BY date DESC LIMIT 1").first<{ payload: string }>();
     if (date && !row) throw new AppError("该日期没有已发布快照", 404);
     const snapshot: Snapshot = row ? JSON.parse(row.payload) : await fetchFeed();
-    const lastRun = await env.DB.prepare("SELECT status, started_at, error FROM sync_runs ORDER BY day DESC LIMIT 1").first<RunStatus>();
-    return json({ snapshot, lastRun, summaryConfigured: summaryConfigured(env) } satisfies TrendingResponse);
+    const lastRun = date
+      ? await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs WHERE day = ?").bind(date).first<RunStatus>()
+      : await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs ORDER BY day DESC LIMIT 1").first<RunStatus>();
+    return json({ snapshot, lastRun, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
   } catch (error) {
     console.error("api_error", url.pathname, error);
     return json({
@@ -59,7 +85,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   }
 }
 
-export async function runScheduled(cron: string, env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
+async function performScheduled(cron: string, env: Env, now: Date, fetcher: typeof fetch) {
   if (cron === "45 0 * * *") return syncSnapshot(env, now, fetcher);
   if (cron === "0 1 * * *") return sendDailyNotification(env, now, fetcher);
   if (cron === "5 1 * * *" || cron === "10 1 * * *") {
@@ -72,6 +98,19 @@ export async function runScheduled(cron: string, env: Env, now = new Date(), fet
     return sendDailyNotification(env, now, fetcher);
   }
   throw new AppError("未识别的定时规则，未执行同步或推送", 400);
+}
+
+export async function runScheduled(cron: string, env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
+  try {
+    return await performScheduled(cron, env, now, fetcher);
+  } catch (error) {
+    try {
+      await sendAdminAlert(env, cron, error, now, fetcher);
+    } catch (alertError) {
+      console.error("admin_alert_failed", alertError instanceof AppError ? alertError.message : "请检查服务端日志");
+    }
+    throw error;
+  }
 }
 
 export default {

@@ -7,3 +7,5 @@ AI_API_KEY=
 SYNC_TOKEN=
 # Optional: ServerChan Turbo SCT key for personal WeChat notifications.
 SERVERCHAN_SENDKEY=
+# Optional dedicated operator channel; otherwise the personal SendKey receives admin alerts.
+ADMIN_SERVERCHAN_SENDKEY=

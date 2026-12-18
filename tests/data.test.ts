@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   beijingDate, filterRepositories, isStale, nextUpdate, normalizeFeed,
-  parseCount, validDate, validSummary,
+  needsReadme, parseCount, snapshotPath, validDate, validSummary,
 } from "../shared/data";
 import { DEMO_DATES, demoSnapshot } from "../shared/demo";
 import { fetchFeed, fetchReadmeEvidence, generateSummary, summaryKey } from "../worker/service";
@@ -114,9 +114,9 @@ test("model responses must have valid structured Chinese output", async () => {
     AI_API_KEY: "test-only", AI_MODEL: "test-model", AI_BASE_URL: "https://example.com/v1",
   };
   const fetcher: typeof fetch = async () => Response.json({
-    choices: [{ message: { content: JSON.stringify({ summary: chinese }) } }],
+    choices: [{ message: { content: JSON.stringify({ summary: chinese, limited: false }) } }],
   });
-  assert.equal(await generateSummary("owner/repo", "A package manager.", env, fetcher), chinese);
+  assert.deepEqual(await generateSummary("owner/repo", "A package manager.", env, fetcher), { text: chinese, limited: false });
   await assert.rejects(() => generateSummary("owner/repo", "", env, fetcher), /缺少原始简介/);
   await assert.rejects(() => generateSummary("owner/repo", "description", env, async () => Response.json({
     choices: [{ message: { content: '{"summary":"English only"}' } }],
@@ -161,4 +161,21 @@ test("README failures, empty content and unsafe repository names are not silentl
   let calls = 0;
   await assert.rejects(() => fetchReadmeEvidence("owner/..", async () => { calls++; return new Response(""); }), /仓库名称无效/);
   assert.equal(calls, 0);
+});
+
+test("model explicitly marks limited evidence and can return concise factual summaries", async () => {
+  const config = { AI_API_KEY: "test-only", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  const brief = "这是一个提供项目插件资料的公开代码仓库。";
+  const result = await generateSummary("owner/repo", "Plugin resources.", config, async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.match(body.messages[0].content, /不为字数凑话/);
+    assert.equal(body.max_tokens, 512);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: brief, limited: true }) } }] });
+  });
+  assert.deepEqual(result, { text: brief, limited: true });
+  await assert.rejects(() => generateSummary("owner/repo", "description", config, async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify({ summary: brief }) } }] })), /校验/);
+  await assert.rejects(() => generateSummary("owner/repo", "description", config, async () => {
+    throw new Error("private provider error");
+  }), /中文简介请求超时或网络失败/);
 });

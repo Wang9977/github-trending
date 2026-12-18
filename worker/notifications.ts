@@ -1,8 +1,8 @@
-import { AppError, beijingDate, isRecord, validSummary } from "../shared/data";
+import { AppError, SITE_URL, beijingDate, isRecord, snapshotPath, validSummary } from "../shared/data";
 import type { Snapshot } from "../shared/types";
 import type { Env } from "./service";
 
-type NotificationKind = "digest" | "delay";
+type NotificationKind = "digest" | "delay" | "admin";
 type DeliveryStatus = "sending" | "sent" | "failed" | "unknown";
 
 interface Delivery {
@@ -15,7 +15,6 @@ interface Message {
   desp: string;
 }
 
-const SITE_URL = "https://github-trending-cn.491988016.workers.dev/";
 const MAX_ATTEMPTS = 3;
 
 function markdownText(text: string): string {
@@ -30,7 +29,7 @@ export function digestMessage(snapshot: Snapshot): Message {
     throw new AppError("中文快照完整性校验未通过，未发送早报");
   }
   const projects = snapshot.items.slice(0, 5).map((item) =>
-    `### ${item.rank}. [${markdownText(item.name)}](${item.url})\n\n${markdownText(item.summary ?? "")}`);
+    `### ${item.rank}. [${markdownText(item.name)}](${item.url})\n\n${markdownText(item.summary ?? "")}${item.summaryLimited ? "（资料有限，请查看项目原文）" : ""}`);
   const sourceTime = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false,
@@ -40,7 +39,7 @@ export function digestMessage(snapshot: Snapshot): Message {
     desp: [
       `今日中文榜单共 ${snapshot.items.length} 个项目，以下为 Top 5。`,
       ...projects,
-      `[查看完整榜单](${SITE_URL})`,
+      `[查看 ${snapshot.date} 完整榜单](${new URL(snapshotPath(snapshot.date), SITE_URL)})`,
       `源数据时间：${sourceTime}（北京时间）。保留 GitHub Trending 上游顺序，中文简介由模型整理。`,
     ].join("\n\n"),
   };
@@ -82,7 +81,13 @@ export async function sendDailyNotification(env: Env, now = new Date(), fetcher:
     title: `开源早报｜${day}｜更新稍有延迟`,
     desp: `今天的中文榜单尚未准备完成，不会将旧榜单作为今日数据发送。更新成功后会补发一条早报。\n\n[查看网站当前状态](${SITE_URL})`,
   };
+  return deliverMessage(env, day, kind, message, sendKey, now, fetcher);
+}
 
+async function deliverMessage(
+  env: Env, day: string, kind: NotificationKind, message: Message,
+  sendKey: string, now: Date, fetcher: typeof fetch,
+) {
   await env.DB.prepare(`
     UPDATE notification_runs SET status = 'unknown', updated_at = ?, lease_until = 0,
       error = '上次发送未记录最终结果，请先到服务商核对，避免重复发送'
@@ -144,4 +149,22 @@ export async function sendDailyNotification(env: Env, now = new Date(), fetcher:
   `).bind(new Date().toISOString(), day, kind).run();
   console.info(JSON.stringify({ event: "wechat_delivery_accepted", day, kind }));
   return { status: "sent" as const, date: day, kind };
+}
+
+export async function sendAdminAlert(env: Env, cron: string, error: unknown, now = new Date(), fetcher: typeof fetch = fetch) {
+  const key = (env.ADMIN_SERVERCHAN_SENDKEY ?? env.SERVERCHAN_SENDKEY)?.trim();
+  if (!key) {
+    console.error(JSON.stringify({ event: "admin_alert_disabled", day: beijingDate(now), reason: "未配置管理员推送通道" }));
+    return { status: "disabled" as const };
+  }
+  if (!/^SCT[A-Za-z0-9_-]+$/.test(key) || key.length > 256) throw new AppError("管理员告警 SendKey 格式无效", 503);
+  let detail = error instanceof AppError ? error.message : "任务发生异常，请查看 Cloudflare 服务端日志";
+  for (const secret of [env.AI_API_KEY, env.SYNC_TOKEN, env.SERVERCHAN_SENDKEY, env.ADMIN_SERVERCHAN_SENDKEY]) {
+    if (secret) detail = detail.split(secret).join("[已隐藏]");
+  }
+  const day = beijingDate(now);
+  return deliverMessage(env, day, "admin", {
+    title: `管理告警｜开源早报｜${day}`,
+    desp: `定时任务执行失败，规则：${markdownText(cron)}（UTC）。\n\n原因：${markdownText(detail.slice(0, 500))}\n\n现有成功榜单保留不变。请核对 sync_runs、notification_runs 和服务端日志。当天管理告警去重；后续错误仍记录日志。\n\n[查看网站](${SITE_URL})`,
+  }, key, now, fetcher);
 }

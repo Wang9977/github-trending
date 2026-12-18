@@ -9,6 +9,7 @@ export interface Repository {
   summary: string | null;
   summaryKind: SummaryKind;
   summarySource?: "description" | "readme";
+  summaryLimited?: boolean;
   language: string | null;
   stars: number | null;
   forks: number | null;
@@ -36,4 +37,11 @@ export interface TrendingResponse {
   snapshot: Snapshot;
   lastRun: RunStatus | null;
   summaryConfigured: boolean;
+  update: UpdateStatus;
+}
+
+export interface UpdateStatus {
+  date: string;
+  state: "ready" | "updating" | "delayed" | "scheduled";
+  notification: "accepted" | "sending" | "failed" | "unknown" | "pending" | "disabled";
 }

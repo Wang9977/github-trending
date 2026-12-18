@@ -5,8 +5,9 @@ import { getPlatformProxy } from "wrangler";
 import { handleRequest, runScheduled } from "../worker/index";
 import { syncSnapshot } from "../worker/service";
 import type { Env } from "../worker/service";
-import { digestMessage, sendDailyNotification } from "../worker/notifications";
-import type { Snapshot } from "../shared/types";
+import { digestMessage, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
+import type { Snapshot, TrendingResponse } from "../shared/types";
+import { AppError, beijingDate } from "../shared/data";
 
 let env: Env;
 let dispose: () => Promise<void>;
@@ -130,8 +131,9 @@ test("model summaries are cached by source content across daily snapshots", asyn
   const fetcher: typeof fetch = async (input) => {
     if (String(input).endsWith("/chat/completions")) {
       modelCalls++;
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese }) } }] });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese, limited: false }) } }] });
     }
+    if (String(input).endsWith("/readme")) return new Response("# Project\nA Python dependency manager with reproducible virtual environments.");
     return source(sourceDate, "An English package manager.")(input);
   };
   await syncSnapshot(configured, now, fetcher);
@@ -154,7 +156,7 @@ test("missing descriptions use README evidence, preserve original data and refre
       const supplied = JSON.parse(body.messages[1].content);
       assert.match(supplied.description, /公开 README 摘录/);
       assert.match(supplied.description, /production RAG/);
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese }) } }] });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese, limited: false }) } }] });
     }
     return source(date, "")(input);
   };
@@ -218,7 +220,8 @@ test("digest includes only Top 5, a full-list link and the source time", async (
   assert.match(message.title, /6个项目/);
   assert.match(message.desp, /repo-4/);
   assert.doesNotMatch(message.desp, /repo-5/);
-  assert.match(message.desp, /查看完整榜单/);
+  assert.match(message.desp, /查看 2026-12-14 完整榜单/);
+  assert.match(message.desp, /https:\/\/github-trending-cn\.491988016\.workers\.dev\/\?date=2026-12-14/);
   assert.match(message.desp, /源数据时间/);
   assert.throws(() => digestMessage({ ...snapshot, source: "demo" }), /完整性/);
 });
@@ -264,10 +267,14 @@ test("missing today's snapshot sends one delay notice, then one real digest afte
     titles.push(new URLSearchParams(String(init?.body)).get("title") ?? "");
     return Response.json({ code: 0 });
   };
-  assert.equal((await sendDailyNotification(configured, now, fetcher)).kind, "delay");
+  const delayed = await sendDailyNotification(configured, now, fetcher);
+  assert.ok("kind" in delayed);
+  assert.equal(delayed.kind, "delay");
   assert.equal((await sendDailyNotification(configured, now, fetcher)).status, "skipped");
   await syncSnapshot(env, now, source());
-  assert.equal((await sendDailyNotification(configured, now, fetcher)).kind, "digest");
+  const digest = await sendDailyNotification(configured, now, fetcher);
+  assert.ok("kind" in digest);
+  assert.equal(digest.kind, "digest");
   assert.equal((await sendDailyNotification(configured, now, fetcher)).status, "skipped");
   assert.equal(titles.length, 2);
   assert.match(titles[0], /更新稍有延迟/);
@@ -364,7 +371,7 @@ test("failed regeneration still sends a delay notice and remains an explicit sch
   };
   await assert.rejects(() => runScheduled("5 1 * * *", configured, now, fetcher), /503/);
   await assert.rejects(() => runScheduled("10 1 * * *", configured, now, fetcher), /503/);
-  assert.equal(pushes, 1);
+  assert.equal(pushes, 2);
 });
 
 test("notification admin endpoint requires authorization and schedules match deployment config", async () => {
@@ -374,4 +381,139 @@ test("notification admin endpoint requires authorization and schedules match dep
   const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
   assert.deepEqual(config.triggers.crons, ["45 0 * * *", "0 1 * * *", "5 1 * * *", "10 1 * * *"]);
   assert.ok(config.compatibility_flags.includes("fetch_redirect_error"));
+});
+
+test("short nonempty slogans use README and retain original descriptions", async () => {
+  const configured: Env = { ...env, AI_API_KEY: "test-only", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  let readmes = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    if (String(input).endsWith("/readme")) { readmes++; return new Response("# Example\nA local tool that manages Python virtual environments."); }
+    if (String(input).endsWith("/chat/completions")) {
+      const request = JSON.parse(String(init?.body));
+      const evidence = JSON.parse(request.messages[1].content).description;
+      assert.match(evidence, /OpenAI Plugins/);
+      assert.match(evidence, /virtual environments/);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: chinese, limited: false }) } }] });
+    }
+    return source(now, "OpenAI Plugins")(input);
+  };
+  await syncSnapshot(configured, now, fetcher);
+  const row = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  const saved: Snapshot = JSON.parse(row?.payload ?? "{}");
+  assert.equal(readmes, 1);
+  assert.equal(saved.items[0].description, "OpenAI Plugins");
+  assert.equal(saved.items[0].summarySource, "readme");
+  assert.equal(saved.items[0].summaryLimited, false);
+});
+
+test("unavailable optional README uses original evidence with explicit limited label", async () => {
+  const configured: Env = { ...env, AI_API_KEY: "test-only", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  await syncSnapshot(configured, now, async (input) => {
+    if (String(input).endsWith("/readme")) return new Response("", { status: 404 });
+    if (String(input).endsWith("/chat/completions")) return Response.json({
+      choices: [{ message: { content: JSON.stringify({ summary: "这是一个提供项目插件资料的公开代码仓库。", limited: false }) } }],
+    });
+    return source(now, "Plugin resources.")(input);
+  });
+  const row = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  const saved: Snapshot = JSON.parse(row?.payload ?? "{}");
+  assert.equal(saved.items[0].summarySource, "description");
+  assert.equal(saved.items[0].summaryLimited, true);
+});
+
+test("editorial refresh preserves today's ranks and source timestamp without sending notifications", async () => {
+  await syncSnapshot(env, now, source());
+  const before = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  let calls = 0;
+  await syncSnapshot(env, now, async () => { calls++; throw new Error("Should not fetch unchanged Chinese evidence"); }, true);
+  const after = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  const a: Snapshot = JSON.parse(before?.payload ?? "{}");
+  const b: Snapshot = JSON.parse(after?.payload ?? "{}");
+  assert.equal(calls, 0);
+  assert.deepEqual(b.items, a.items);
+  assert.equal(b.sourceUpdatedAt, a.sourceUpdatedAt);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS count FROM notification_runs").first<{ count: number }>())?.count, 0);
+});
+
+test("failed refresh retains the last complete snapshot", async () => {
+  const configured: Env = { ...env, AI_API_KEY: "test-only", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  await syncSnapshot(env, now, source());
+  const saved = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  assert.ok(saved);
+  const snapshot: Snapshot = JSON.parse(saved.payload);
+  snapshot.items[0].summaryKind = "generated";
+  await env.DB.prepare("UPDATE snapshots SET payload = ?").bind(JSON.stringify(snapshot)).run();
+  await assert.rejects(() => syncSnapshot(configured, now, async () => new Response("", { status: 503 }), true));
+  const after = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
+  assert.equal(after?.payload, JSON.stringify(snapshot));
+});
+
+test("public historical response hides operational errors and scopes lastRun to the selected date", async () => {
+  await syncSnapshot(env, now, source());
+  const today = beijingDate();
+  await env.DB.prepare("INSERT INTO sync_runs (day, status, started_at, lease_until, error) VALUES (?, 'failed', ?, 0, 'private internal model error')")
+    .bind(today, new Date().toISOString()).run();
+  const response = await handleRequest(new Request("https://demo.test/api/trending?date=2026-12-14"), env);
+  const text = await response.text();
+  const body: TrendingResponse = JSON.parse(text);
+  assert.equal(body.lastRun?.status, "success");
+  assert.equal(body.lastRun?.error, null);
+  assert.equal(body.update.date, today);
+  assert.equal(body.update.state, "delayed");
+  assert.ok(!text.includes("private internal"));
+});
+
+test("today's public update state distinguishes published readiness and provider acceptance", async () => {
+  const current = new Date();
+  await syncSnapshot(env, current, source(current));
+  const day = beijingDate(current);
+  await env.DB.prepare("INSERT INTO notification_runs (day, kind, status, started_at, updated_at, lease_until) VALUES (?, 'digest', 'sent', ?, ?, 0)")
+    .bind(day, current.toISOString(), current.toISOString()).run();
+  const response = await handleRequest(new Request("https://demo.test/api/trending"), env);
+  const body: TrendingResponse = await response.json();
+  assert.equal(body.update.state, "ready");
+  assert.equal(body.update.notification, "accepted");
+});
+
+test("admin status is protected and exposes operational detail only to authenticated operators", async () => {
+  const configured = { ...env, SYNC_TOKEN: "a-test-token-of-more-than-24-characters" };
+  assert.equal((await handleRequest(new Request("https://demo.test/api/admin/status"), configured)).status, 401);
+  const response = await handleRequest(new Request("https://demo.test/api/admin/status", {
+    headers: { Authorization: `Bearer ${configured.SYNC_TOKEN}` },
+  }), configured);
+  assert.equal(response.status, 200);
+  const body = await response.json<{ sync: unknown[]; notifications: unknown[] }>();
+  assert.ok(Array.isArray(body.sync));
+  assert.ok(Array.isArray(body.notifications));
+});
+
+test("admin alerts are distinct, redact secrets, respect dedicated channel and deduplicate daily", async () => {
+  const configured: Env = {
+    ...env, SERVERCHAN_SENDKEY: pushKey, ADMIN_SERVERCHAN_SENDKEY: "SCT-dedicated-admin-test",
+    AI_API_KEY: "sensitive-model-test", SYNC_TOKEN: "sensitive-sync-test",
+  };
+  let requests = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    requests++;
+    assert.equal(String(input), `https://sctapi.ftqq.com/${configured.ADMIN_SERVERCHAN_SENDKEY}.send`);
+    const params = new URLSearchParams(String(init?.body));
+    assert.match(params.get("title") ?? "", /管理告警/);
+    const text = params.get("desp") ?? "";
+    assert.match(text, /README/);
+    assert.doesNotMatch(text, /sensitive-model-test|sensitive-sync-test|SCT-test-only/);
+    return Response.json({ code: 0 });
+  };
+  const failure = new AppError("README failed sensitive-model-test sensitive-sync-test SCT-test-only-not-a-real-key");
+  await sendAdminAlert(configured, "45 0 * * *", failure, now, fetcher);
+  await sendAdminAlert(configured, "5 1 * * *", failure, now, fetcher);
+  assert.equal(requests, 1);
+  const records = await env.DB.prepare("SELECT kind, status FROM notification_runs").all();
+  assert.deepEqual(records.results, [{ kind: "admin", status: "sent" }]);
+});
+
+test("failed alert delivery never turns a failed cron into a success", async () => {
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  await assert.rejects(() => runScheduled("45 0 * * *", configured, now, async () => new Response("", { status: 503 })), /HTTP 503/);
+  const row = await env.DB.prepare("SELECT status FROM notification_runs WHERE kind = 'admin'").first<{ status: string }>();
+  assert.equal(row?.status, "unknown");
 });

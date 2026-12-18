@@ -4,6 +4,7 @@ export const SOURCE_URL =
   "https://raw.githubusercontent.com/isboyjc/github-trending-api/main/data/daily/all.json";
 export const SOURCE_PAGE = "https://github.com/isboyjc/github-trending-api";
 export const MAX_SOURCE_AGE_MS = 12 * 60 * 60 * 1000;
+export const SITE_URL = "https://github-trending-cn.491988016.workers.dev/";
 
 export class AppError extends Error {
   constructor(message: string, public readonly status = 502) {
@@ -55,7 +56,18 @@ export function validSummary(summary: unknown): summary is string {
   if (typeof summary !== "string") return false;
   const length = [...summary.trim()].length;
   const chinese = summary.match(/\p{Script=Han}/gu)?.length ?? 0;
-  return length >= 40 && length <= 180 && chinese / length >= 0.2;
+  return length >= 12 && length <= 180 && chinese / length >= 0.2;
+}
+
+export function needsReadme(description: string): boolean {
+  const text = description.trim();
+  const chinese = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return chinese > 0 ? chinese < 35 : text.length < 100 || text.split(/\s+/).length < 14;
+}
+
+export function snapshotPath(date: string, mode = "live"): string {
+  if (!validDate(date)) throw new AppError("日期格式无效", 400);
+  return `/?${new URLSearchParams(mode === "demo" ? { mode, date } : { date })}`;
 }
 
 export function normalizeFeed(input: unknown, now = new Date()): Snapshot {
