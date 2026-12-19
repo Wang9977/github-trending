@@ -1,7 +1,7 @@
 import { AppError, SITE_URL, beijingDate, isRecord, snapshotPath, validSummary } from "../shared/data";
-import type { Snapshot } from "../shared/types";
+import type { DigestEdition, Repository, Snapshot } from "../shared/types";
 import type { Env } from "./service";
-import { decorateSnapshot, discoveryLabel, selectHighlights } from "../shared/discovery";
+import { decorateSnapshot, discoveryLabel, selectHighlights, shiftDate } from "../shared/discovery";
 import { readHistory } from "./history";
 
 type NotificationKind = "digest" | "delay" | "admin";
@@ -23,32 +23,50 @@ function markdownText(text: string): string {
   return text.replace(/[\r\n]+/g, " ").replace(/[\\`*_{}[\]<>]/g, "\\$&");
 }
 
-export function digestMessage(snapshot: Snapshot): Message {
+export function selectDeliveryProjects(items: Repository[], previous: Set<string>): Repository[] {
+  const unseen = items.filter((item) => !previous.has(item.name.toLowerCase()));
+  const first = selectHighlights(unseen);
+  if (first.length === 3) return first;
+  return [...first, ...selectHighlights(items.filter((item) => previous.has(item.name.toLowerCase())), 3 - first.length)];
+}
+
+export function createDigestEdition(snapshot: Snapshot, previous = new Set<string>(), now = new Date()): DigestEdition {
   if (snapshot.status !== "published" || snapshot.source !== "community" || !snapshot.items.length ||
       !snapshot.items.every((item, index) =>
         validSummary(item.summary) && item.rank === index + 1 &&
         /^[\w.-]+\/[\w.-]+$/.test(item.name) && item.url === `https://github.com/${item.name}`)) {
     throw new AppError("中文快照完整性校验未通过，未发送早报");
   }
-  const projects = selectHighlights(snapshot.items).map((item) => {
-    const label = discoveryLabel(item);
+  const selected = selectDeliveryProjects(snapshot.items, previous).map((item) => {
     const text = item.summary ?? "";
-    const brief = text.length > 85 ? `${text.slice(0, 85)}…` : text;
-    return `### [${markdownText(item.name)}](${item.url}) · 原榜 #${item.rank}${label ? ` · ${label}` : ""}\n\n${markdownText(brief)}${item.summaryLimited ? "（资料有限）" : ""}`;
+    return { project: item, text: text.length > 85 ? `${text.slice(0, 85)}…` : text,
+      previouslyPushed: previous.has(item.name.toLowerCase()) };
+  });
+  const projects = selected.map(({ project: item, text, previouslyPushed }) => {
+    const label = discoveryLabel(item);
+    return `### [${markdownText(item.name)}](${item.url}) · 原榜 #${item.rank}${label ? ` · ${label}` : ""}${previouslyPushed ? " · 近7日已推，再次上榜" : ""}\n\n${markdownText(text)}${item.summaryLimited ? "（资料有限）" : ""}`;
   });
   const sourceTime = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false,
   }).format(new Date(snapshot.sourceUpdatedAt));
   return {
+    version: 1, date: snapshot.date, sourceUpdatedAt: snapshot.sourceUpdatedAt,
+    createdAt: now.toISOString(), projectCount: snapshot.items.length, projects: selected,
     title: `开源早报｜${snapshot.date}｜${snapshot.items.length}个项目`,
     desp: [
-      `今日共 ${snapshot.items.length} 个项目，为你速览其中 ${projects.length} 个。本站依据新收录、资料完整性和用途多样性整理，不是 GitHub 推荐排名。`,
+      `今日共 ${snapshot.items.length} 个项目，为你速览其中 ${projects.length} 个。优先近7日推送档案中未推过的项目，再按新收录、资料完整性和用途整理，不是 GitHub 推荐排名；再次推荐不表示有新版本。`,
       ...projects,
+      `[查看实际早报档案](${SITE_URL}?date=${snapshot.date}&tab=sent)`,
       `[查看 ${snapshot.date} 完整榜单](${new URL(snapshotPath(snapshot.date, "live", "all"), SITE_URL)})`,
       `源数据时间：${sourceTime}（北京时间）。保留 GitHub Trending 上游顺序，中文简介由模型整理。`,
     ].join("\n\n"),
   };
+}
+
+export function digestMessage(snapshot: Snapshot): Message {
+  const { title, desp } = createDigestEdition(snapshot);
+  return { title, desp };
 }
 
 async function failDelivery(
@@ -78,22 +96,39 @@ export async function sendDailyNotification(env: Env, now = new Date(), fetcher:
   ).bind(day).first();
   if (sentDigest) return { status: "skipped" as const, date: day, kind: "digest" as const };
 
-  const row = await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?")
+  const archived = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date = ?")
+    .bind(day).first<{ payload: string }>();
+  const existing: DigestEdition | null = archived ? JSON.parse(archived.payload) : null;
+  const row = existing ? null : await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?")
     .bind(day).first<{ payload: string }>();
   const saved: Snapshot | null = row ? JSON.parse(row.payload) : null;
   const snapshot = saved ? decorateSnapshot(saved, await readHistory(env.DB, day, 8)) : null;
   if (snapshot && snapshot.date !== day) throw new AppError("快照日期不一致，未发送早报");
-  const kind: NotificationKind = snapshot ? "digest" : "delay";
-  const message: Message = snapshot ? digestMessage(snapshot) : {
+  if (existing && existing.date !== day) throw new AppError("推送档案日期不一致，未发送早报");
+  let edition = existing;
+  if (snapshot && !edition) {
+    const recent = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date >= ? AND date < ? AND accepted_at IS NOT NULL")
+      .bind(shiftDate(day, -7), day)
+      .all<{ payload: string }>();
+    const previous = new Set<string>();
+    for (const entry of recent.results) {
+      const old: DigestEdition = JSON.parse(entry.payload);
+      old.projects.forEach(({ project }) => previous.add(project.name.toLowerCase()));
+    }
+    edition = createDigestEdition(snapshot, previous, now);
+  }
+  const kind: NotificationKind = edition ? "digest" : "delay";
+  const message: Message = edition ? { title: edition.title, desp: edition.desp } : {
     title: `开源早报｜${day}｜更新稍有延迟`,
     desp: `今天的中文榜单尚未准备完成，不会将旧榜单作为今日数据发送。更新成功后会补发一条早报。\n\n[查看网站当前状态](${SITE_URL})`,
   };
-  return deliverMessage(env, day, kind, message, sendKey, now, fetcher);
+  return deliverMessage(env, day, kind, message, sendKey, now, fetcher, edition ?? undefined);
 }
 
 async function deliverMessage(
   env: Env, day: string, kind: NotificationKind, message: Message,
   sendKey: string, now: Date, fetcher: typeof fetch,
+  edition?: DigestEdition,
 ) {
   await env.DB.prepare(`
     UPDATE notification_runs SET status = 'unknown', updated_at = ?, lease_until = 0,
@@ -120,6 +155,16 @@ async function deliverMessage(
       throw new AppError("上次微信推送结果未知，已停止自动重发，请先到服务商核对");
     }
     throw new AppError("微信推送已达到当日重试上限，请查看 notification_runs 和服务商记录");
+  }
+
+  if (edition) {
+    await env.DB.prepare("INSERT OR IGNORE INTO digest_editions (date, payload, created_at) VALUES (?, ?, ?)")
+      .bind(day, JSON.stringify(edition), edition.createdAt).run();
+    const frozen = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date = ?")
+      .bind(day).first<{ payload: string }>();
+    if (!frozen) throw new AppError("推送档案保存失败，未请求微信服务");
+    const saved: DigestEdition = JSON.parse(frozen.payload);
+    message = { title: saved.title, desp: saved.desp };
   }
 
   let response: Response;
@@ -150,10 +195,13 @@ async function deliverMessage(
   if (result.code !== 0) {
     return failDelivery(env, day, kind, "failed", `微信推送服务拒绝请求（code ${result.code}）`);
   }
-  await env.DB.prepare(`
+  const acceptedAt = new Date().toISOString();
+  await env.DB.batch([env.DB.prepare(`
     UPDATE notification_runs SET status = 'sent', updated_at = ?, lease_until = 0, error = NULL
     WHERE day = ? AND kind = ?
-  `).bind(new Date().toISOString(), day, kind).run();
+  `).bind(acceptedAt, day, kind), ...(kind === "digest" ? [
+    env.DB.prepare("UPDATE digest_editions SET accepted_at = ? WHERE date = ? AND accepted_at IS NULL").bind(acceptedAt, day),
+  ] : [])]);
   console.info(JSON.stringify({ event: "wechat_delivery_accepted", day, kind }));
   return { status: "sent" as const, date: day, kind };
 }

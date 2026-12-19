@@ -11,6 +11,7 @@ import type { TopicId } from "../shared/discovery";
 import { MAX_LIBRARY_BYTES, mergeLibrary, parseLibrary } from "../shared/library";
 import type { FeedbackKind } from "../shared/library";
 import { useLibrary } from "./useLibrary";
+import BriefingPage from "./BriefingPage";
 import type { Repository, TrendingResponse, WeeklyResponse } from "../shared/types";
 
 const languageColors: Record<string, string> = {
@@ -93,6 +94,7 @@ function ProjectCard({ item, saved, feedback, onSave, onFeedback, context }: {
 
 export default function App() {
   const [view, setView] = useState(() => readView(window.location.search));
+  const isArchive = view.tab === "sent";
   const [dates, setDates] = useState<string[]>([]);
   const [data, setData] = useState<TrendingResponse | null>(null);
   const [query, setQuery] = useState("");
@@ -119,7 +121,7 @@ export default function App() {
     setDates([]);
     setShareMessage("");
     setError(view.error);
-    if (view.error) { setLoading(false); return () => controller.abort(); }
+    if (view.error || isArchive) { setLoading(false); return () => controller.abort(); }
     setLoading(true);
     const params = new URLSearchParams({ mode: view.mode });
     if (view.date) params.set("date", view.date);
@@ -133,7 +135,7 @@ export default function App() {
         setError(failure instanceof Error ? failure.message : "榜单加载失败，请重试");
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [view.mode, view.date, view.error, refresh]);
+  }, [view.mode, view.date, view.error, isArchive, refresh]);
 
   useEffect(() => {
     if (view.tab !== "weekly" || view.error) return;
@@ -240,11 +242,13 @@ export default function App() {
     }
   }
 
+  if (selectedTab === "sent" && !view.error) return <BriefingPage date={view.date} demo={sample} />;
+
   return (
     <>
       <header className="site-header"><div className="header-inner">
         <a className="brand" href="/" aria-label="开源早报首页"><span className="brand-icon"><Terminal size={22} /></span><span><strong>开源早报<span className="brand-dot">.</span></strong><small>GITHUB TRENDING · 中文版</small></span></a>
-        <nav aria-label="主导航"><a href="/">每日精选</a><a href="/?tab=weekly">近7日周报</a><a href="#subscriptions">兴趣与订阅</a></nav>
+        <nav aria-label="主导航"><a href="/">每日精选</a><a href="/?tab=weekly">近7日周报</a><a href="/?tab=sent">推送档案</a><a href="#subscriptions">兴趣与订阅</a></nav>
         <a className="github-link" href="https://github.com/Wang9977/github-trending" target="_blank" rel="noreferrer"><GitBranch size={16} /><span>GitHub</span></a>
       </div></header>
       <main className="page-shell" id="discover">
@@ -304,7 +308,7 @@ export default function App() {
         <section className="about-panel" id="about-data"><Terminal size={22} /><div><h2>开源无国界，发现无门槛。</h2><p>08:45 准备中文榜单，09:00 触发微信早报。上游数据与消息投递可能延迟；失败时保留已有榜单，不伪造今日内容。</p><div className="about-links"><a href={SOURCE_PAGE} target="_blank" rel="noreferrer">数据来源<ArrowUpRight size={12} /></a><a href="https://github.com/trending?since=daily" target="_blank" rel="noreferrer">GitHub 原榜<ArrowUpRight size={12} /></a></div></div></section>
         <p className="schedule-note"><Clock3 size={14} />下次计划推送：{time(nextUpdate())} 北京时间；触发不等于手机已送达。</p>
       </main>
-      <footer className="site-footer"><span>开源早报 · 为好奇心而构建</span><a href={sample ? "/" : "/?mode=demo"}>{sample ? "返回真实榜单" : "查看独立演示"}</a><a href="https://github.com/Wang9977/github-trending" target="_blank" rel="noreferrer">开源代码<GitBranch size={13} /></a></footer>
+      <footer className="site-footer"><span>开源早报 · 为好奇心而构建</span><a href="/?tab=sent">实际推送档案</a><a href={sample ? "/" : "/?mode=demo"}>{sample ? "返回真实榜单" : "查看独立演示"}</a><a href="https://github.com/Wang9977/github-trending" target="_blank" rel="noreferrer">开源代码<GitBranch size={13} /></a></footer>
     </>
   );
 }

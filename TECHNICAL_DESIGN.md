@@ -126,6 +126,8 @@ Demo 优先接入 [isboyjc/github-trending-api](https://github.com/isboyjc/githu
 - 发布后失效最新榜单缓存；历史快照可长期缓存。
 - 记录失败阶段、耗时和重试次数，通过邮件或 Webhook 告警。
 - P0 通过 Server酱发送独立「管理告警」，按日去重；个人项目默认复用所有者微信，可另配独立管理 SendKey。运维详情仅通过鉴权状态接口和管理员通知提供，用户端保留简短状态。
+- 稳定性版另有 GitHub Actions 外部巡检，检查当天榜单准备和推送受理；需要在新健康接口部署后显式启用。它独立于 Cloudflare Cron，异常通过去重 Issue 报告，不等于额外微信通知或严格准点监控。
+- 发送前冻结实际早报，受理后公开档案；近7日减少重复推荐只依据已受理档案。历史未保存的文案不根据当前数据倒推重建。
 
 建议把 **09:10 前完成当日更新**作为初期运营目标，而不是无条件保证。外部网站、模型接口和云调度都可能延迟。
 
@@ -135,7 +137,7 @@ Demo 优先接入 [isboyjc/github-trending-api](https://github.com/isboyjc/githu
 
 ## 六、数据模型与接口
 
-建议五张核心表：
+建议六张核心表：
 
 | 表 | 主要用途 |
 |---|---|
@@ -144,6 +146,7 @@ Demo 优先接入 [isboyjc/github-trending-api](https://github.com/isboyjc/githu
 | `summary_cache` | 输入哈希、中文简介、模型及提示词版本、生成时间 |
 | `sync_runs` | 任务状态、租约、执行阶段、耗时、错误与重试记录 |
 | `notification_runs` | 微信通知日期、类型、去重状态、发送租约、次数和错误；结果未知时停止自动重发 |
+| `digest_editions` | 发送前冻结的项目、顺序、完整文案与受理时间，保证重试内容一致；未受理不公开 |
 
 中文简介也保存在快照条目中，避免后续缓存变化改写历史内容。
 
@@ -152,6 +155,8 @@ Demo 优先接入 [isboyjc/github-trending-api](https://github.com/isboyjc/githu
 - `GET /api/trending`：最新成功榜单及更新状态。
 - `GET /api/trending?date=YYYY-MM-DD`：指定日期快照。
 - `GET /api/dates`：有成功快照的日期。
+- `GET /api/briefings?date=YYYY-MM-DD`：该日实际已受理的早报档案，不倒推旧消息。
+- `GET /api/health?phase=availability|prepared|delivered`：只读存活与当天业务阶段检查，版本校验及外部巡检使用。
 
 搜索和语言筛选先在前端完成。手动补采通过受保护的运维入口执行，不开放匿名触发接口。GitHub Token、模型密钥均只保存在服务端 Secrets 中；外部文本按纯文本安全渲染。
 

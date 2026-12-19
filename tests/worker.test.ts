@@ -5,7 +5,7 @@ import { getPlatformProxy } from "wrangler";
 import { handleRequest, runScheduled } from "../worker/index";
 import { syncSnapshot } from "../worker/service";
 import type { Env } from "../worker/service";
-import { digestMessage, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
+import { createDigestEdition, digestMessage, selectDeliveryProjects, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
 import type { Snapshot, TrendingResponse } from "../shared/types";
 import { AppError, beijingDate } from "../shared/data";
 
@@ -28,7 +28,7 @@ before(async () => {
 });
 after(async () => { if (dispose) await dispose(); });
 beforeEach(async () => {
-  await env.DB.batch(["notification_runs", "snapshots", "summary_cache", "sync_runs"].map((table) =>
+  await env.DB.batch(["digest_editions", "notification_runs", "snapshots", "summary_cache", "sync_runs"].map((table) =>
     env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
@@ -544,4 +544,110 @@ test("weekly and RSS endpoints require published data and reject invalid subscri
   const latest = await request("/api/trending");
   const live: TrendingResponse = await latest.json();
   assert.equal(live.snapshot.items[0].discovery?.consecutiveDays, 2);
+});
+
+test("accepted digest archive freezes exact request content despite later editorial changes", async () => {
+  await syncSnapshot(env, now, source());
+  let transmitted = "";
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  await sendDailyNotification(configured, now, async (_input, init) => {
+    transmitted = new URLSearchParams(String(init?.body)).get("desp") ?? "";
+    return Response.json({ code: 0 });
+  });
+  const row = await env.DB.prepare("SELECT payload, accepted_at FROM digest_editions WHERE date = ?")
+    .bind("2026-12-14").first<{ payload: string; accepted_at: string }>();
+  assert.ok(row?.accepted_at);
+  const edition = JSON.parse(row.payload);
+  assert.equal(edition.desp, transmitted);
+  assert.equal(edition.projects[0].project.summary, chinese);
+  await env.DB.prepare("UPDATE snapshots SET payload = ?").bind(JSON.stringify({ date: "2026-12-14", items: [] })).run();
+  const response = await handleRequest(new Request("https://demo.test/api/briefings?date=2026-12-14"), env);
+  assert.equal(response.status, 200);
+  const body = await response.json<{ edition: { desp: string }; acceptedAt: string }>();
+  assert.equal(body.edition.desp, transmitted);
+  assert.equal(body.acceptedAt, row.accepted_at);
+});
+
+test("retry uses frozen original message and does not expose unaccepted archives", async () => {
+  await syncSnapshot(env, now, source());
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  let original = "";
+  await assert.rejects(() => sendDailyNotification(configured, now, async (_input, init) => {
+    original = String(init?.body);
+    return new Response("", { status: 429 });
+  }), /429/);
+  assert.equal((await handleRequest(new Request("https://demo.test/api/briefings?date=2026-12-14"), env)).status, 404);
+  await env.DB.prepare("DELETE FROM snapshots").run();
+  await sendDailyNotification(configured, now, async (_input, init) => {
+    assert.equal(String(init?.body), original);
+    return Response.json({ code: 0 });
+  });
+  assert.equal((await handleRequest(new Request("https://demo.test/api/briefings?date=2026-12-14"), env)).status, 200);
+});
+
+test("legacy sent messages are not reconstructed or resent as if archived", async () => {
+  await syncSnapshot(env, now, source());
+  await env.DB.prepare(`INSERT INTO notification_runs (day,kind,status,started_at,updated_at,lease_until)
+    VALUES ('2026-12-14','digest','sent',?,?,0)`).bind(now.toISOString(), now.toISOString()).run();
+  const result = await sendDailyNotification({ ...env, SERVERCHAN_SENDKEY: pushKey }, now, async () => {
+    throw new Error("Must not resend legacy messages");
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS count FROM digest_editions").first<{ count: number }>())?.count, 0);
+  assert.equal((await handleRequest(new Request("https://demo.test/api/briefings"), env)).status, 404);
+});
+
+test("delivery selection prefers not-yet-pushed projects without modifying ranks", () => {
+  const projects = Array.from({ length: 5 }, (_, index) => ({
+    rank: index + 1, name: `owner/repo-${index}`, url: `https://github.com/owner/repo-${index}`,
+    description: chinese, summary: chinese, summaryKind: "generated" as const,
+    language: "TypeScript", stars: null, forks: null, addedStars: null,
+  }));
+  const previous = new Set(["owner/repo-0", "owner/repo-1", "owner/repo-2"]);
+  const selected = selectDeliveryProjects(projects, previous);
+  assert.deepEqual(selected.slice(0, 2).map((item) => item.name), ["owner/repo-3", "owner/repo-4"]);
+  assert.deepEqual(selected.slice(0, 2).map((item) => item.rank), [4, 5]);
+  const edition = createDigestEdition({
+    date: "2026-12-14", status: "published", source: "community", items: projects,
+    sourceUpdatedAt: now.toISOString(), fetchedAt: now.toISOString(), publishedAt: now.toISOString(),
+  }, previous, now);
+  assert.match(edition.desp, /近7日已推，再次上榜/);
+  assert.equal(edition.projects[2].previouslyPushed, true);
+  assert.deepEqual(projects.map((item) => item.rank), [1, 2, 3, 4, 5]);
+});
+
+test("only accepted recent editions influence tomorrow's project selection", async () => {
+  await syncSnapshot(env, now, source());
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  await sendDailyNotification(configured, now, acceptPush);
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  await syncSnapshot(env, tomorrow, async () => Response.json({
+    pubDate: tomorrow.toUTCString(),
+    items: ["repo", "new-a", "new-b", "new-c"].map((name) => ({
+      title: `owner/${name}`, url: `https://github.com/owner/${name}`, description: chinese,
+    })),
+  }));
+  await sendDailyNotification(configured, tomorrow, acceptPush);
+  const saved = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date = '2026-12-15'").first<{ payload: string }>();
+  assert.ok(saved);
+  const names = JSON.parse(saved.payload).projects.map((entry: { project: { name: string } }) => entry.project.name);
+  assert.deepEqual(names, ["owner/new-a", "owner/new-b", "owner/new-c"]);
+});
+
+test("health distinguishes availability, preparation and provider acceptance without leaking details", async () => {
+  const request = (phase: string) => handleRequest(new Request(`https://demo.test/api/health?phase=${phase}`), { ...env, BUILD_REVISION: "test-revision" });
+  assert.equal((await request("availability")).status, 200);
+  assert.equal((await request("prepared")).status, 503);
+  assert.equal((await request("invalid")).status, 400);
+  const current = new Date();
+  await syncSnapshot(env, current, source(current));
+  const prepared = await request("prepared");
+  assert.equal(prepared.status, 200);
+  const report = await prepared.json<{ revision: string; checks: { prepared: boolean; accepted: boolean } }>();
+  assert.equal(report.revision, "test-revision");
+  assert.equal(report.checks.prepared, true);
+  assert.equal(report.checks.accepted, false);
+  assert.equal((await request("delivered")).status, 503);
+  await sendDailyNotification({ ...env, SERVERCHAN_SENDKEY: pushKey }, current, acceptPush);
+  assert.equal((await request("delivered")).status, 200);
 });

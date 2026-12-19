@@ -65,7 +65,7 @@ export function needsReadme(description: string): boolean {
   return chinese > 0 ? chinese < 35 : text.length < 100 || text.split(/\s+/).length < 14;
 }
 
-export function snapshotPath(date: string, mode = "live", tab?: "all" | "weekly"): string {
+export function snapshotPath(date: string, mode = "live", tab?: "all" | "weekly" | "sent"): string {
   if (!validDate(date)) throw new AppError("日期格式无效", 400);
   const params = new URLSearchParams(mode === "demo" ? { mode, date } : { date });
   if (tab) params.set("tab", tab);

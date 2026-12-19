@@ -1,0 +1,39 @@
+name: Independent daily monitor
+
+on:
+  schedule:
+    - cron: "55 0 * * *"
+    - cron: "20 1 * * *"
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Health check phase
+        type: choice
+        default: availability
+        options: [availability, prepared, delivered]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: independent-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || vars.INDEPENDENT_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Check independently and report failures
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MONITOR_PHASE: ${{ inputs.phase || (github.event.schedule == '55 0 * * *' && 'prepared' || 'delivered') }}
+        run: npm run monitor -- "$MONITOR_PHASE"

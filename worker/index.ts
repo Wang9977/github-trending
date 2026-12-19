@@ -7,6 +7,8 @@ import { sendAdminAlert, sendDailyNotification } from "./notifications";
 import { decorateSnapshot, weeklyReport } from "../shared/discovery";
 import { readHistory } from "./history";
 import { parseTopics, renderFeed } from "./feed";
+import { healthReport } from "./health";
+import type { AcceptedBriefing, DigestEdition } from "../shared/types";
 
 async function updateStatus(env: Env, now = new Date()): Promise<UpdateStatus> {
   const date = beijingDate(now);
@@ -35,6 +37,11 @@ function json(body: unknown, status = 200): Response {
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
+    if (url.pathname === "/api/health") {
+      if (request.method !== "GET") return json({ error: "仅支持 GET 请求" }, 405);
+      const report = await healthReport(env, url.searchParams.get("phase") ?? "availability");
+      return json(report, report.ok ? 200 : 503);
+    }
     if (["/api/admin/sync", "/api/admin/notify", "/api/admin/status"].includes(url.pathname)) {
       const method = url.pathname.endsWith("/status") ? "GET" : "POST";
       if (request.method !== method) return json({ error: `仅支持 ${method} 请求` }, 405);
@@ -52,7 +59,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         ? await sendDailyNotification(env)
         : await syncSnapshot(env));
     }
-    if (!["/api/trending", "/api/dates", "/api/weekly", "/api/feed"].includes(url.pathname)) {
+    if (!["/api/trending", "/api/dates", "/api/weekly", "/api/feed", "/api/briefings"].includes(url.pathname)) {
       throw new AppError("接口不存在", 404);
     }
     if (request.method !== "GET") return json({ error: "仅支持 GET 请求" }, 405);
@@ -60,6 +67,17 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (mode !== "demo" && mode !== "live") throw new AppError("无效的数据模式", 400);
     const date = url.searchParams.get("date");
     if (date && !validDate(date)) throw new AppError("日期格式无效", 400);
+    if (url.pathname === "/api/briefings") {
+      if (mode === "demo") throw new AppError("演示模式没有真实推送档案", 400);
+      const row = date
+        ? await env.DB.prepare("SELECT payload, accepted_at FROM digest_editions WHERE date = ? AND accepted_at IS NOT NULL")
+          .bind(date).first<{ payload: string; accepted_at: string }>()
+        : await env.DB.prepare("SELECT payload, accepted_at FROM digest_editions WHERE accepted_at IS NOT NULL ORDER BY date DESC LIMIT 1")
+          .first<{ payload: string; accepted_at: string }>();
+      if (!row) throw new AppError("没有已受理的推送档案；启用此功能前的早报不会由当前榜单倒推重建。", 404);
+      const edition: DigestEdition = JSON.parse(row.payload);
+      return json({ edition, acceptedAt: row.accepted_at } satisfies AcceptedBriefing);
+    }
     if (url.pathname === "/api/weekly" || url.pathname === "/api/feed") {
       if (mode === "demo") throw new AppError("演示模式不提供真实周报或订阅", 400);
       const latest = await env.DB.prepare("SELECT date FROM snapshots ORDER BY date DESC LIMIT 1").first<{ date: string }>();

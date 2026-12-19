@@ -61,6 +61,22 @@ export interface WeeklyResponse {
   items: WeeklyProject[];
 }
 
+export interface DigestEdition {
+  version: 1;
+  date: string;
+  title: string;
+  desp: string;
+  sourceUpdatedAt: string;
+  createdAt: string;
+  projectCount: number;
+  projects: Array<{ project: Repository; text: string; previouslyPushed: boolean }>;
+}
+
+export interface AcceptedBriefing {
+  edition: DigestEdition;
+  acceptedAt: string;
+}
+
 export interface UpdateStatus {
   date: string;
   state: "ready" | "updating" | "delayed" | "scheduled";

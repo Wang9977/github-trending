@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "@cloudflare/workers-types", "node"]
   },
-  "include": ["src", "worker", "shared", "tests", "vite.config.ts"]
+  "include": ["src", "worker", "shared", "scripts", "tests", "vite.config.ts"]
 }
