@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "55 0 * * *"
     - cron: "20 1 * * *"
+  push:
+    branches: [main]
+    paths: [".github/workflows/monitor.yml"]
   workflow_dispatch:
     inputs:
       phase:
@@ -22,7 +25,7 @@ concurrency:
 
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch' || vars.INDEPENDENT_MONITOR_ENABLED == 'true'
+    if: github.event_name != 'schedule' || vars.INDEPENDENT_MONITOR_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,5 +38,5 @@ jobs:
       - name: Check independently and report failures
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          MONITOR_PHASE: ${{ inputs.phase || (github.event.schedule == '55 0 * * *' && 'prepared' || 'delivered') }}
+          MONITOR_PHASE: ${{ inputs.phase || (github.event_name == 'push' && 'availability' || github.event.schedule == '55 0 * * *' && 'prepared' || 'delivered') }}
         run: npm run monitor -- "$MONITOR_PHASE"

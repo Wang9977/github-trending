@@ -209,12 +209,19 @@ npx wrangler d1 execute github-trending --remote \
 [独立巡检工作流](./.github/workflows/monitor.yml) 运行于 GitHub Actions，不依赖 Cloudflare 自己的 Cron：
 
 - 计划北京时间 08:55 检查榜单、09:20 检查补偿之后的推送状态，也支持手动选择阶段。
-- 部署新接口并手动检查成功后，设置仓库变量 `INDEPENDENT_MONITOR_ENABLED=true` 才启用定时巡检，避免新接口尚未部署时误报。
+- 部署健康接口后，首次合入或修改巡检工作流会从 GitHub 运行一次可用性检查。合入后定时巡检默认开启；如需暂停定时检查，将仓库变量 `INDEPENDENT_MONITOR_ENABLED` 设为 `false`。仍可手动执行。
 - 使用当前工作流的短期 `GITHUB_TOKEN` 和 `issues: write` 权限，不需要模型、微信或 Cloudflare 密钥。
 - 异常时创建/更新带专用标记的 GitHub Issue，同一阶段持续异常不会每天新建；后续检查恢复则关闭对应 Issue。需在 GitHub 自己配置邮件或手机通知，**这不是额外的微信告警**。
 - GitHub 定时任务也可能延迟或在仓库不活跃时被平台停用，不能作为严格准点保证。需要更高可用性时应再配置独立的可用性监控服务。
 
 本地只读检查示例：`npm run monitor -- availability`。在 GitHub 中缺少 Issue 报告权限、网站连接失败、响应不是正确日期/阶段或不是 JSON 时，命令均失败退出，不给出成功样式的回退。
+
+### D1 备份恢复与成本上限
+
+- 运行 `npm run backup:d1`，将生产榜单、推送档案、通知去重记录、生成记录、缓存和模型请求计数导出为 SQL，保存到 `~/.github-trending-backups` 下权限受限的独立目录；随后恢复到同目录新建的**本地** D1。尚未执行 `0004`／`0005` 的旧版本升级前使用 `npm run backup:d1 -- --before-upgrade`。两种方式都不写入生产、不触发推送。
+- 恢复演练应核对历史快照与 `notification_runs` 中已受理的记录，并在隔离环境使用模拟发送器复验重复触发会跳过。正式恢复不可只恢复榜单或只回滚 Worker：丢失通知状态会带来重复发送风险。备份包含业务数据，不应提交 Git；按需将 SQL 文件转移到受控存储，定期复做。
+- 默认每个北京时间榜单日最多预留 40 次模型请求，可通过 Worker 变量 `DAILY_MODEL_REQUEST_LIMIT` 调整为 1–100。并发及重试共享 D1 原子计数，缓存命中不消耗额度，发起请求后失败或超时仍计数。每次模型输出上限仍为 512 tokens；这是请求次数控制，不是供应商账单金额上限。
+- 同一榜单日最多尝试生成 5 次，包含人工补采和刷新。达到上限不发布半成品，保留最后一次成功榜单；定时任务继续使用既有管理告警。当日及近 7 日模型用量可在已鉴权的 `/api/admin/status` 查看。备份恢复应保留 `model_usage`，不要靠删除记录重置预算。
 
 Cron 使用 UTC：
 

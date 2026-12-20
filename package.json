@@ -14,7 +14,8 @@
     "deploy": "npm run release",
     "deploy:ci": "npm run release",
     "release": "tsx scripts/release.ts",
-    "monitor": "tsx scripts/monitor.ts"
+    "monitor": "tsx scripts/monitor.ts",
+    "backup:d1": "bash scripts/backup-d1.sh"
   },
   "dependencies": {
     "lucide-react": "^1.91.0",

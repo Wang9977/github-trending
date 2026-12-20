@@ -10,9 +10,30 @@ export interface Env {
   SERVERCHAN_SENDKEY?: string;
   ADMIN_SERVERCHAN_SENDKEY?: string;
   BUILD_REVISION?: string;
+  DAILY_MODEL_REQUEST_LIMIT?: string;
 }
 
 type SummaryEnv = Pick<Env, "AI_API_KEY" | "AI_BASE_URL" | "AI_MODEL">;
+const MAX_SYNC_ATTEMPTS = 5;
+
+export function dailyModelLimit(env: Pick<Env, "DAILY_MODEL_REQUEST_LIMIT">): number {
+  const raw = env.DAILY_MODEL_REQUEST_LIMIT ?? "40";
+  const limit = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(limit) || limit > 100) {
+    throw new AppError("每日模型请求上限须为 1–100 的整数", 503);
+  }
+  return limit;
+}
+
+export async function reserveModelRequest(env: Env, day: string) {
+  const limit = dailyModelLimit(env);
+  const result = await env.DB.prepare(`
+    INSERT INTO model_usage (day, requests) VALUES (?, 1)
+    ON CONFLICT(day) DO UPDATE SET requests = model_usage.requests + 1
+    WHERE model_usage.requests < ?
+  `).bind(day, limit).run();
+  if (!result.meta.changes) throw new AppError(`已达到北京时间当日模型调用上限（${limit} 次），保留最近一次成功榜单`, 429);
+}
 
 export function summaryConfigured(env: SummaryEnv): boolean {
   return Boolean(env.AI_API_KEY?.trim() && env.AI_MODEL?.trim() && env.AI_BASE_URL?.trim());
@@ -86,6 +107,7 @@ export async function fetchReadmeEvidence(name: string, fetcher: typeof fetch = 
 
 export async function generateSummary(
   name: string, description: string, env: SummaryEnv, fetcher: typeof fetch = fetch,
+  beforeRequest?: () => Promise<void>,
 ): Promise<{ text: string; limited: boolean }> {
   const baseUrl = env.AI_BASE_URL?.trim();
   const apiKey = env.AI_API_KEY?.trim();
@@ -94,6 +116,7 @@ export async function generateSummary(
   if (!description.trim()) throw new AppError(`${name} 缺少原始简介，不能生成可信摘要`, 422);
   const base = new URL(`${baseUrl.replace(/\/+$/, "")}/chat/completions`);
   if (base.protocol !== "https:") throw new AppError("模型接口必须使用 HTTPS", 503);
+  await beforeRequest?.();
   let response: Response;
   try {
     response = await fetcher(base, {
@@ -145,8 +168,17 @@ export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof f
       lease_until = excluded.lease_until, attempts = sync_runs.attempts + 1, error = NULL
     WHERE (sync_runs.status != 'success' OR ?)
       AND (sync_runs.status != 'running' OR sync_runs.lease_until < ?)
-  `).bind(day, now.toISOString(), now.getTime() + 900_000, refresh ? 1 : 0, now.getTime()).run();
-  if (claim.meta.changes === 0) return { status: "skipped" as const, date: day };
+      AND sync_runs.attempts < ?
+  `).bind(day, now.toISOString(), now.getTime() + 900_000, refresh ? 1 : 0, now.getTime(), MAX_SYNC_ATTEMPTS).run();
+  if (claim.meta.changes === 0) {
+    const run = await env.DB.prepare("SELECT status, attempts, lease_until FROM sync_runs WHERE day = ?")
+      .bind(day).first<{ status: string; attempts: number; lease_until: number }>();
+    if (run && run.attempts >= MAX_SYNC_ATTEMPTS && (refresh || run.status !== "success") &&
+        (run.status !== "running" || run.lease_until < now.getTime())) {
+      throw new AppError(`已达到当日榜单生成尝试上限（${MAX_SYNC_ATTEMPTS} 次）`, 429);
+    }
+    return { status: "skipped" as const, date: day };
+  }
 
   try {
     const saved = refresh ? await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?")
@@ -185,7 +217,7 @@ export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof f
           item.summary = cached.summary;
           item.summaryLimited = Boolean(cached.limited) || unavailable;
         } else {
-          const result = await generateSummary(item.name, evidence, env, fetcher);
+          const result = await generateSummary(item.name, evidence, env, fetcher, () => reserveModelRequest(env, day));
           item.summary = result.text;
           item.summaryLimited = result.limited || unavailable;
           await env.DB.prepare("INSERT OR REPLACE INTO summary_cache (cache_key, summary, limited, created_at) VALUES (?, ?, ?, ?)")

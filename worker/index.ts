@@ -1,7 +1,7 @@
 import { AppError, beijingDate, validDate } from "../shared/data";
 import { DEMO_DATES, demoSnapshot } from "../shared/demo";
 import type { RunStatus, Snapshot, TrendingResponse, UpdateStatus } from "../shared/types";
-import { fetchFeed, summaryConfigured, syncSnapshot } from "./service";
+import { dailyModelLimit, fetchFeed, summaryConfigured, syncSnapshot } from "./service";
 import type { Env } from "./service";
 import { sendAdminAlert, sendDailyNotification } from "./notifications";
 import { decorateSnapshot, weeklyReport } from "../shared/discovery";
@@ -53,6 +53,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         update: await updateStatus(env),
         sync: (await env.DB.prepare("SELECT day, status, started_at, attempts, error FROM sync_runs ORDER BY day DESC LIMIT 7").all()).results,
         notifications: (await env.DB.prepare("SELECT day, kind, status, attempts, error FROM notification_runs ORDER BY day DESC LIMIT 21").all()).results,
+        modelBudget: {
+          dailyLimit: dailyModelLimit(env),
+          recentUsage: (await env.DB.prepare("SELECT day, requests FROM model_usage ORDER BY day DESC LIMIT 7").all()).results,
+        },
         adminAlertsConfigured: Boolean(env.ADMIN_SERVERCHAN_SENDKEY?.trim() || env.SERVERCHAN_SENDKEY?.trim()),
       });
       return json(url.pathname === "/api/admin/notify"

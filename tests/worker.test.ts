@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import { handleRequest, runScheduled } from "../worker/index";
-import { syncSnapshot } from "../worker/service";
+import { reserveModelRequest, syncSnapshot } from "../worker/service";
 import type { Env } from "../worker/service";
 import { createDigestEdition, digestMessage, selectDeliveryProjects, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
 import type { Snapshot, TrendingResponse } from "../shared/types";
@@ -28,7 +28,7 @@ before(async () => {
 });
 after(async () => { if (dispose) await dispose(); });
 beforeEach(async () => {
-  await env.DB.batch(["digest_editions", "notification_runs", "snapshots", "summary_cache", "sync_runs"].map((table) =>
+  await env.DB.batch(["digest_editions", "notification_runs", "snapshots", "summary_cache", "sync_runs", "model_usage"].map((table) =>
     env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
@@ -38,6 +38,42 @@ function source(date = now, description = chinese): typeof fetch {
     items: [{ title: "owner/repo", url: "https://github.com/owner/repo", description, stars: "1,234" }],
   });
 }
+
+test("parallel model requests cannot exceed the persisted budget; next day gets a fresh budget", async () => {
+  const configured = { ...env, DAILY_MODEL_REQUEST_LIMIT: "2" };
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => reserveModelRequest(configured, "2026-12-14")));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 2);
+  await assert.rejects(() => reserveModelRequest(configured, "2026-12-14"), /模型调用上限/);
+  await reserveModelRequest(configured, "2026-12-15");
+  await assert.rejects(() => reserveModelRequest({ ...env, DAILY_MODEL_REQUEST_LIMIT: "101" }, "2026-12-15"), /1–100/);
+});
+
+test("failed upstream model calls consume budget; exhaustion preserves the previous snapshot", async () => {
+  await syncSnapshot(env, now, source());
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  const configured = { ...env, DAILY_MODEL_REQUEST_LIMIT: "1", AI_API_KEY: "test", AI_MODEL: "test", AI_BASE_URL: "https://example.com/v1" };
+  let calls = 0;
+  const upstream: typeof fetch = async (input) => {
+    if (String(input).endsWith("/chat/completions")) {
+      calls++;
+      return new Response("", { status: 503 });
+    }
+    if (String(input).endsWith("/readme")) return new Response("A tool for rendering documentation.");
+    return source(tomorrow, "Documentation renderer")(input);
+  };
+  await assert.rejects(() => syncSnapshot(configured, tomorrow, upstream), /HTTP 503/);
+  await assert.rejects(() => syncSnapshot(configured, tomorrow, upstream), /模型调用上限/);
+  assert.equal(calls, 1);
+  assert.deepEqual((await env.DB.prepare("SELECT date FROM snapshots").all()).results, [{ date: "2026-12-14" }]);
+});
+
+test("repeated failed sync attempts stop at five without another upstream request", async () => {
+  let calls = 0;
+  const upstream: typeof fetch = async () => { calls++; return new Response("", { status: 503 }); };
+  for (let attempt = 0; attempt < 5; attempt++) await assert.rejects(() => syncSnapshot(env, now, upstream), /HTTP 503/);
+  await assert.rejects(() => syncSnapshot(env, now, upstream), /生成尝试上限/);
+  assert.equal(calls, 5);
+});
 
 test("demo API, history and invalid inputs have explicit response shapes", async () => {
   const request = (path: string) => handleRequest(new Request(`https://demo.test${path}`), env);
