@@ -233,8 +233,8 @@ export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof f
     snapshot.status = "published";
     snapshot.publishedAt = publishedAt;
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO snapshots (date, payload, published_at) VALUES (?, ?, ?) ON CONFLICT(date) DO UPDATE SET payload = excluded.payload, published_at = excluded.published_at")
-        .bind(day, JSON.stringify(snapshot), publishedAt),
+      env.DB.prepare("INSERT INTO snapshots (date, payload, published_at, first_published_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET payload = excluded.payload, published_at = excluded.published_at")
+        .bind(day, JSON.stringify(snapshot), publishedAt, publishedAt),
       env.DB.prepare("UPDATE sync_runs SET status = 'success', lease_until = 0, error = NULL WHERE day = ?").bind(day),
     ]);
     console.info(JSON.stringify({ event: "sync_success", day, count: snapshot.items.length }));

@@ -677,13 +677,31 @@ test("health distinguishes availability, preparation and provider acceptance wit
   assert.equal((await request("invalid")).status, 400);
   const current = new Date();
   await syncSnapshot(env, current, source(current));
+  const day = beijingDate(current);
+  const first = `${day}T00:54:59.999Z`;
+  await env.DB.prepare("UPDATE snapshots SET first_published_at = ? WHERE date = ?").bind(first, day).run();
+  await syncSnapshot(env, current, source(current), true);
   const prepared = await request("prepared");
   assert.equal(prepared.status, 200);
-  const report = await prepared.json<{ revision: string; checks: { prepared: boolean; accepted: boolean } }>();
+  const report = await prepared.json<{ revision: string; checks: { prepared: boolean; accepted: boolean }; timing: { prepared: { status: string; recordedAt: string } } }>();
   assert.equal(report.revision, "test-revision");
   assert.equal(report.checks.prepared, true);
   assert.equal(report.checks.accepted, false);
+  assert.deepEqual(report.timing.prepared, { status: "on_time", deadlineAt: `${day}T00:55:00.000Z`, recordedAt: first });
   assert.equal((await request("delivered")).status, 503);
   await sendDailyNotification({ ...env, SERVERCHAN_SENDKEY: pushKey }, current, acceptPush);
+  await env.DB.prepare("UPDATE notification_runs SET updated_at = ? WHERE day = ? AND kind = 'digest'")
+    .bind(`${day}T01:10:00.000Z`, day).run();
   assert.equal((await request("delivered")).status, 200);
+  await env.DB.prepare("UPDATE notification_runs SET updated_at = ? WHERE day = ? AND kind = 'digest'")
+    .bind(`${day}T01:10:00.001Z`, day).run();
+  const late = await request("delivered");
+  assert.equal(late.status, 503);
+  const lateReport = await late.json<{ checks: { accepted: boolean }; timing: { delivered: { status: string } } }>();
+  assert.equal(lateReport.checks.accepted, true);
+  assert.equal(lateReport.timing.delivered.status, "late");
+  await env.DB.prepare("UPDATE snapshots SET first_published_at = NULL WHERE date = ?").bind(day).run();
+  const legacy = await request("prepared");
+  assert.equal(legacy.status, 503);
+  assert.equal((await legacy.json<{ timing: { prepared: { status: string } } }>()).timing.prepared.status, "unknown");
 });

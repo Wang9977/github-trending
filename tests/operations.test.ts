@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectService, reportMonitorIssue } from "../scripts/monitor";
+import { inspectService, inspectionRun, reportMonitorIssue } from "../scripts/monitor";
 import { previousVersion, release, verifyRelease } from "../scripts/release";
+import { assessTiming } from "../shared/timing";
 
 const now = new Date("2026-12-19T01:20:00Z");
 const previous = "12345678-1234-1234-1234-123456789abc";
 const status = JSON.stringify({ versions: [{ version_id: previous, percentage: 100 }] });
 
 test("independent monitor detects missing job, wrong date and fake successful HTML", async () => {
-  const healthy = { ok: true, phase: "delivered", date: "2026-12-19", checks: { database: "reachable", prepared: true, accepted: true } };
+  const healthy = { ok: true, phase: "delivered", date: "2026-12-19", checkedAt: now.toISOString(),
+    checks: { database: "reachable", prepared: true, accepted: true },
+    timing: { delivered: assessTiming("2026-12-19", "delivered", true, "2026-12-19T01:10:00Z", now) } };
   await inspectService("https://example.com", "delivered", async () => Response.json(healthy), now);
   await assert.rejects(() => inspectService("https://example.com", "delivered", async () => Response.json({ ...healthy, date: "2026-12-18" }), now), /未通过/);
   await assert.rejects(() => inspectService("https://example.com", "delivered", async () => Response.json({ ...healthy, checks: { ...healthy.checks, accepted: false } }), now), /未通过/);
@@ -16,6 +19,22 @@ test("independent monitor detects missing job, wrong date and fake successful HT
   await assert.rejects(() => inspectService("https://secret:password@example.com", "availability", fetch, now), /无凭据/);
 });
 
+test("a late runner still reports a late completion and ignores pending before the cutoff", async () => {
+  const delayed = new Date("2026-12-19T07:23:53Z");
+  assert.equal(inspectionRun("delivered", delayed, true).delaySeconds, 21_833);
+  assert.equal(inspectionRun("delivered", delayed, false).delaySeconds, null);
+  const check = (at: Date, accepted: boolean, recordedAt: string | null) => inspectService("https://example.com", "delivered",
+    async () => Response.json({
+      ok: false, phase: "delivered", date: "2026-12-19", checkedAt: at.toISOString(),
+      checks: { database: "reachable", prepared: true, accepted },
+      timing: { delivered: assessTiming("2026-12-19", "delivered", accepted, recordedAt, at) },
+    }, { status: 503 }), at);
+  await assert.rejects(() => check(delayed, true, "2026-12-19T01:10:00.001Z"), /已完成但迟到/);
+  await assert.rejects(() => check(delayed, false, null), /仍未完成/);
+  assert.equal((await check(new Date("2026-12-19T01:09:59.999Z"), false, null)).result, "pending");
+  assert.equal(assessTiming("2026-12-19", "prepared", false, null, new Date("2026-12-19T00:55:00Z")).status, "missing");
+  assert.equal(assessTiming("2026-12-19", "prepared", true, "2026-12-19T00:55:00.001Z", delayed).status, "late");
+});
 test("monitor failure creates a deduplicated Issue and recovery closes only matching monitor Issues", async () => {
   const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
   let issues: unknown[] = [];

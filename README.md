@@ -201,14 +201,15 @@ npx wrangler d1 execute github-trending --remote \
 | 接口 | 成功条件 |
 |---|---|
 | `/api/health?phase=availability` | Worker 可执行、数据库读取正常；返回当前发布版本 |
-| `/api/health?phase=prepared` | 北京当天已有完整、非空的已发布榜单 |
-| `/api/health?phase=delivered` | 当天榜单已准备好，且早报已被服务商受理 |
+| `/api/health?phase=prepared` | 北京当天完整榜单在 08:55:00 或之前首次发布 |
+| `/api/health?phase=delivered` | 北京当天已有完整榜单，且早报在 09:10:00 或之前被服务商受理 |
 
-不满足业务阶段返回 HTTP 503，不能用首页 HTTP 200 替代上述判断。`accepted` 不代表微信已读。
+不满足业务阶段返回 HTTP 503，不能用首页 HTTP 200 替代上述判断。`timing` 区分 `on_time`（准时）、`late`（迟到）、`pending`（截止前未完成）、`missing`（截止后仍未完成）和 `unknown`（没有可信时间）。迟到补发不算准时；`accepted` 只代表平台受理，不代表手机送达或已读。迁移 `0006_first_publication.sql` 开始保留首次发布时间，后续重整摘要不会改写它；旧快照不以最后编辑时间冒充首次发布时间。
 
 [独立巡检工作流](./.github/workflows/monitor.yml) 运行于 GitHub Actions，不依赖 Cloudflare 自己的 Cron：
 
 - 计划北京时间 08:55 检查榜单、09:20 检查补偿之后的推送状态，也支持手动选择阶段。
+- 工作流日志记录执行器实际启动时间及相对计划时间的延迟（以启动当天的北京时间计算）。巡检即使下午才运行，仍按上述业务截止时间判断；在截止前手动检查且尚未完成时，不创建或关闭异常 Issue。
 - 部署健康接口后，首次合入或修改巡检工作流会从 GitHub 运行一次可用性检查。合入后定时巡检默认开启；如需暂停定时检查，将仓库变量 `INDEPENDENT_MONITOR_ENABLED` 设为 `false`。仍可手动执行。
 - 使用当前工作流的短期 `GITHUB_TOKEN` 和 `issues: write` 权限，不需要模型、微信或 Cloudflare 密钥。
 - 异常时创建/更新带专用标记的 GitHub Issue，同一阶段持续异常不会每天新建；后续检查恢复则关闭对应 Issue。需在 GitHub 自己配置邮件或手机通知，**这不是额外的微信告警**。

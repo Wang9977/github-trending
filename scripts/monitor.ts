@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beijingDate, isRecord, SITE_URL } from "../shared/data";
+import { assessTiming, beijingTime, INSPECTION_TIME } from "../shared/timing";
 
 export type MonitorPhase = "availability" | "prepared" | "delivered";
 const MARKER = "<!-- opensource-daily-independent-monitor -->";
@@ -12,13 +13,48 @@ export async function inspectService(base: string, phase: MonitorPhase, fetcher:
   const response = await fetcher(url, { signal: AbortSignal.timeout(20_000), redirect: "error", cache: "no-store" });
   let report: unknown;
   try { report = await response.json(); } catch { throw new Error(`巡检 ${phase} 返回非 JSON 响应（HTTP ${response.status}）`); }
-  if (!response.ok || !isRecord(report) || report.ok !== true || report.phase !== phase ||
+  if (!isRecord(report) || report.phase !== phase ||
       report.date !== beijingDate(now) || !isRecord(report.checks) || report.checks.database !== "reachable" ||
-      (phase !== "availability" && report.checks.prepared !== true) ||
-      (phase === "delivered" && report.checks.accepted !== true)) {
-    throw new Error(`巡检 ${phase} 未通过（HTTP ${response.status}）：当天榜单或推送受理状态不满足要求`);
+      (phase !== "availability" && !isRecord(report.timing))) {
+    throw new Error(`巡检 ${phase} 未通过（HTTP ${response.status}）：巡检日期或响应结构异常`);
   }
-  return report;
+  if (phase !== "availability") {
+    const outcome = isRecord(report.timing) ? report.timing[phase] : null;
+    if (!isRecord(outcome) || (outcome.recordedAt !== null && typeof outcome.recordedAt !== "string")) {
+      throw new Error(`巡检 ${phase} 未通过：缺少有效的时间记录`);
+    }
+    const completed = phase === "prepared" ? report.checks.prepared === true : report.checks.accepted === true;
+    const checkedAt = typeof report.checkedAt === "string" ? new Date(report.checkedAt) : null;
+    if (!checkedAt || !Number.isFinite(checkedAt.getTime()) || beijingDate(checkedAt) !== report.date) {
+      throw new Error(`巡检 ${phase} 未通过：缺少有效的检查时间`);
+    }
+    const expected = assessTiming(report.date, phase, completed, outcome.recordedAt, checkedAt);
+    if (outcome.status !== expected.status || outcome.deadlineAt !== expected.deadlineAt) {
+      throw new Error(`巡检 ${phase} 未通过：时间状态不一致`);
+    }
+    if (outcome.status === "pending" && response.status === 503 && report.ok === false) {
+      return { result: "pending" as const, report };
+    }
+    const label = { late: "已完成但迟到", missing: "已过截止时间，仍未完成", unknown: "已完成，但无可核实的首次完成时间" };
+    if (expected.status === "late" || expected.status === "missing" || expected.status === "unknown") {
+      throw new Error(`巡检 ${phase} 未通过：${label[expected.status]}；截止 ${expected.deadlineAt}；记录时间 ${expected.recordedAt ?? "无"}`);
+    }
+    if (report.checks.prepared !== true || expected.status !== "on_time") throw new Error(`巡检 ${phase} 未通过：业务状态不满足要求`);
+  }
+  if (!response.ok || report.ok !== true) throw new Error(`巡检 ${phase} 未通过（HTTP ${response.status}）`);
+  return { result: "passed" as const, report };
+}
+
+export function inspectionRun(phase: MonitorPhase, startedAt: Date, scheduled: boolean) {
+  const planned = scheduled && phase !== "availability"
+    ? beijingTime(beijingDate(startedAt), INSPECTION_TIME[phase])
+    : null;
+  return {
+    phase,
+    startedAt: startedAt.toISOString(),
+    plannedAt: planned?.toISOString() ?? null,
+    delaySeconds: planned ? Math.max(0, Math.floor((startedAt.getTime() - planned.getTime()) / 1000)) : null,
+  };
 }
 
 export async function reportMonitorIssue(
@@ -58,10 +94,16 @@ async function main() {
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY;
   if (process.env.GITHUB_ACTIONS === "true" && (!token || !repository)) throw new Error("外部巡检缺少 GitHub Issue 报告权限");
+  const startedAt = process.env.MONITOR_STARTED_AT ? new Date(process.env.MONITOR_STARTED_AT) : new Date();
+  console.info(JSON.stringify({ event: "monitor_started", ...inspectionRun(typedPhase, startedAt, process.env.GITHUB_EVENT_NAME === "schedule") }));
   let failure: string | null = null;
   try {
-    const report = await inspectService(process.env.MONITOR_BASE_URL ?? SITE_URL, typedPhase);
+    const { result, report } = await inspectService(process.env.MONITOR_BASE_URL ?? SITE_URL, typedPhase);
     console.info(JSON.stringify(report));
+    if (result === "pending") {
+      console.info("尚未到业务截止时间；本次不创建或关闭异常 Issue。");
+      return;
+    }
   } catch (error) {
     failure = error instanceof Error ? error.message : "巡检请求失败";
     console.error(failure);
