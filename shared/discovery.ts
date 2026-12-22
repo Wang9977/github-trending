@@ -1,7 +1,7 @@
 import { AppError, validDate } from "./data";
 import type { Repository, Snapshot, WeeklyResponse } from "./types";
 
-export const TOPICS = [
+const generalTopics = [
   { id: "ai", label: "AI 与智能体", pattern: /\b(?:ai|llm|rag|agents?|codex|claude|gemini|model context|large language models?|gpt)\b|人工智能|大语言模型|大模型|智能体|编码代理|机器学习/i },
   { id: "devtools", label: "开发效率", pattern: /\b(?:ide|editor|developer tools?|coding|debugger|package manager|cli|workflow)\b|编辑器|开发工具|调试|命令行|工作流|开发环境|依赖管理/i },
   { id: "web", label: "前端与设计", pattern: /\b(?:react|vue|css|frontend|front-end|whiteboard|design tool|web components?)\b|前端|白板|设计工具|界面组件|网页应用/i },
@@ -10,16 +10,28 @@ export const TOPICS = [
   { id: "security", label: "安全工具", pattern: /\b(?:security|vulnerabilit|pentest|red.team|scanner)\w*\b|安全扫描|漏洞|红队|渗透测试/i },
   { id: "other", label: "其他项目", pattern: /$^/ },
 ] as const;
+const agentTopic = {
+  id: "ai-agent",
+  label: "AI Agent 项目",
+  pattern: /\b(?:(?:ai|llm|coding) agents?|agentic (?:ai|rag|workflows?|systems?|frameworks?)|multi[-\s]agent (?:orchestration|frameworks?|systems?|workflows?)|agent (?:orchestration|runtimes?|frameworks?|harness(?:es)?|memory|evaluations?|observability)|model context protocol|mcp (?:servers?|clients?|tooling|tools?|sdk))\b|智能体(?:编排|运行时|框架|记忆|评测|可观测性|工作流)|(?:多智能体|编码代理)|面向(?:\s*AI\s*)?智能体的(?:工具|平台)|(?:^|[^a-z0-9])MCP\s*(?:服务端|服务器|客户端|工具|协议)/i,
+} as const;
+export const TOPICS = [generalTopics[0], agentTopic, ...generalTopics.slice(1)];
 export type TopicId = typeof TOPICS[number]["id"];
 
 export function isTopic(value: string): value is TopicId {
   return TOPICS.some((topic) => topic.id === value);
 }
 
-export function topicsFor(item: Repository): TopicId[] {
+function generalTopicsFor(item: Repository): TopicId[] {
   const text = `${item.name} ${item.description} ${item.summary ?? ""}`;
-  const matches = TOPICS.filter((topic) => topic.id !== "other" && topic.pattern.test(text)).map((topic) => topic.id);
+  const matches = generalTopics.filter((topic) => topic.id !== "other" && topic.pattern.test(text)).map((topic) => topic.id);
   return matches.length ? matches : ["other"];
+}
+
+export function topicsFor(item: Repository): TopicId[] {
+  const general = generalTopicsFor(item);
+  const evidence = `${item.description}\n${item.summary ?? ""}`;
+  return agentTopic.pattern.test(evidence) ? [...general.filter((id) => id !== "other"), agentTopic.id] : general;
 }
 
 export function shiftDate(date: string, days: number): string {
@@ -70,11 +82,11 @@ export function selectHighlights(items: Repository[], limit = 3): Repository[] {
   const usedTopics = new Set<string>();
   while (selected.length < limit && candidates.length) {
     const diverse = candidates.findIndex((item) => !item.summaryLimited &&
-      topicsFor(item).some((topic) => !usedTopics.has(topic)));
+      generalTopicsFor(item).some((topic) => !usedTopics.has(topic)));
     const index = selected.length && diverse >= 0 ? diverse : 0;
     const [item] = candidates.splice(index, 1);
     selected.push(item);
-    topicsFor(item).forEach((topic) => usedTopics.add(topic));
+    generalTopicsFor(item).forEach((topic) => usedTopics.add(topic));
   }
   return selected;
 }

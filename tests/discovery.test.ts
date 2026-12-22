@@ -21,6 +21,39 @@ test("topic rules classify by stated use rather than programming language alone"
   assert.deepEqual(topicsFor(unknown), ["other"]);
 });
 
+test("Agent filtering uses explicit engineering evidence, not generic AI, ordinary agents or the repo name", () => {
+  const snapshot = make("2026-12-18", ["test/ai-agent", "test/orchestrator", "test/model", "test/mcp", "test/runner", "test/ops"]);
+  const descriptions = [
+    "An AI photo editor for creating images.",
+    "A runtime for multi-agent orchestration.",
+    "Run a large language model locally with RAG.",
+    "用于连接日历的 MCP 客户端。",
+    "项目提供智能体评测工具。",
+    "A deployment agent for collecting system metrics.",
+  ];
+  snapshot.items.forEach((item, index) => {
+    item.summary = null;
+    item.description = descriptions[index];
+  });
+  const items = decorateSnapshot(snapshot, []).items;
+  assert.ok(items[0].topics?.includes("ai"));
+  assert.ok(items[2].topics?.includes("ai"));
+  assert.deepEqual(items.filter((item) => item.topics?.includes("ai-agent")).map((item) => item.rank), [2, 4, 5]);
+  assert.deepEqual(items.map((item) => item.rank), [1, 2, 3, 4, 5, 6]);
+});
+
+test("Agent RSS includes matching projects without changing unfiltered editorial selection", () => {
+  const snapshot = make("2026-12-18", ["test/photo", "test/runner", "test/chat", "test/storage"]);
+  Object.assign(snapshot.items[0], { description: "AI photo app.", summary: "用于修饰照片和制作图片的人工智能应用。" });
+  Object.assign(snapshot.items[1], { description: "A runtime for AI agents.", summary: "用于运行工作流的工具。" });
+  Object.assign(snapshot.items[2], { description: "AI chat app.", summary: "让用户使用人工智能聊天的应用。" });
+  Object.assign(snapshot.items[3], { description: "An SQL database.", summary: "提供持久存储功能的数据库。" });
+  assert.deepEqual(selectHighlights(snapshot.items).map((item) => item.rank), [1, 2, 4]);
+  const daily = renderFeed([snapshot], "daily", parseTopics("ai-agent"), snapshot.date);
+  assert.match(daily, /test\/runner/);
+  assert.doesNotMatch(daily, /test\/(?:photo|chat|storage)/);
+});
+
 test("new observations and consecutive days use only preceding records and stop at gaps", () => {
   const old = [make("2026-12-16", ["a/repeat"]), make("2026-12-17", ["a/repeat"])];
   const input = make("2026-12-18", ["a/repeat", "a/new"]);
