@@ -12,6 +12,7 @@ Generated from the Git history of `main`. Commit subjects are kept in their orig
 
 <!-- BEGIN GENERATED COMMIT HISTORY -->
 
+- 2026-12-23 · `b1116a44be57` · feat: automate changelog updates and harden operations
 - 2026-12-23 · `31224db98217` · feat: add Chinese and English website switching
 - 2026-12-22 · `3fc380c2b3db` · feat: filter Trending by AI Agent projects
 - 2026-12-21 · `c2bf602fd78c` · feat: monitor daily briefing deadlines
