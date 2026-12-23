@@ -1,0 +1,29 @@
+# 版本记录 / Changelog
+
+仅用于仓库维护，不纳入网站页面或静态构建产物。
+
+Repository maintenance only; not included in website navigation or build output.
+
+## 2026-12-23
+
+- 网站支持简体中文和英文界面切换，在当前浏览器保留偏好；英文界面优先显示 GitHub 仓库原文，推送档案保留实际发送内容。 / Added a persistent Chinese/English interface switch. English mode prefers original GitHub descriptions, and archived messages remain unchanged.
+
+## 2026-12-22 · `3fc380c`
+
+- 新增 AI Agent 项目筛选和 RSS，保留原榜排名。 / Added an AI Agent filter and RSS feed without changing original ranks.
+
+## 2026-12-21 · `c2bf602`
+
+- 巡检区分准时、迟到与未完成，记录榜单首次发布时间。 / Added deadline-aware monitoring and first-publication tracking.
+
+## 2026-12-20 · `f9b2f00`
+
+- 上线推送档案、独立巡检、模型请求预算、D1 备份恢复和验证发布流程。 / Released notification archives, independent monitoring, model request limits, D1 backup and restore, and verified releases.
+
+## 2026-12-18 · `8bdb484` / `292ea11`
+
+- 优化移动端阅读、固定日期链接和摘要来源；新增精选、收藏、兴趣 RSS 与近 7 日周报。 / Improved mobile reading, permalinks, and source attribution; added highlights, bookmarks, interest feeds, and a seven-day roundup.
+
+## 2026-12-15 至 12-17 / December 15–17, 2026
+
+- 正式部署中文榜单，接入每日微信早报，并增加 README 资料补充与推送去重。 / Launched the Chinese edition, daily WeChat briefings, README enrichment, and notification deduplication.

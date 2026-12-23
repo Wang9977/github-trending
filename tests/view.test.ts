@@ -4,6 +4,7 @@ import { demoSnapshot } from "../shared/demo";
 import { readView, readingStatus } from "../shared/view";
 import { needsReadme, snapshotPath, validSummary } from "../shared/data";
 import type { Snapshot, UpdateStatus } from "../shared/types";
+import { displayDescription, englishTopics, isLocale } from "../shared/locale";
 
 const demo = demoSnapshot();
 assert.ok(demo);
@@ -51,4 +52,21 @@ test("today ready, old data, preview and demo are clearly distinguished", () => 
   assert.match(readingStatus(old, false, { ...update, state: "delayed" }).message, /2026-12-17/);
   assert.equal(readingStatus({ ...snapshot, status: "preview" }, false, update).label, "原文预览");
   assert.equal(readingStatus({ ...snapshot, source: "demo" }, false, update).label, "演示数据");
+});
+
+test("English mode uses original project descriptions and keeps Chinese summaries as fallback", () => {
+  const project = { ...snapshot.items[0], description: "Original repository description", summary: "项目中文摘要" };
+  assert.deepEqual(displayDescription(project, "en"), { text: project.description, original: true });
+  assert.deepEqual(displayDescription(project, "zh-CN"), { text: project.summary, original: false });
+  assert.deepEqual(displayDescription({ ...project, description: "  " }, "en"), { text: project.summary, original: false });
+  assert.equal(englishTopics["ai-agent"], "AI Agent projects");
+  assert.equal(isLocale("en"), true);
+  assert.equal(isLocale("invalid"), false);
+});
+
+test("English reading status preserves the same snapshot warning rules", () => {
+  assert.equal(readingStatus(snapshot, false, update, "en").label, "Updated today");
+  const older = { ...snapshot, date: "2026-12-17" };
+  assert.equal(readingStatus(older, true, update, "en").label, "Historical rankings");
+  assert.equal(readingStatus(older, false, { ...update, state: "delayed" }, "en").warning, true);
 });
