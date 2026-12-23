@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { demoSnapshot } from "../shared/demo";
-import { readView, readingStatus } from "../shared/view";
+import { editionPermalink, readView, readingStatus } from "../shared/view";
 import { needsReadme, snapshotPath, validSummary } from "../shared/data";
 import type { Snapshot, UpdateStatus } from "../shared/types";
 import { displayDescription, englishTopics, isLocale } from "../shared/locale";
@@ -69,4 +69,16 @@ test("English reading status preserves the same snapshot warning rules", () => {
   const older = { ...snapshot, date: "2026-12-17" };
   assert.equal(readingStatus(older, true, update, "en").label, "Historical rankings");
   assert.equal(readingStatus(older, false, { ...update, state: "delayed" }, "en").warning, true);
+});
+
+test("edition permalinks require a published snapshot, demo, or loaded weekly report", () => {
+  assert.equal(editionPermalink("all", "live", { ...snapshot, status: "preview" }), null);
+  assert.equal(editionPermalink("highlights", "live", { ...snapshot, status: "preview" }), null);
+  assert.equal(editionPermalink("all", "live", snapshot), "/?date=2026-12-18&tab=all");
+  assert.equal(editionPermalink("all", "demo", demo), `/?mode=demo&date=${demo.date}&tab=all`);
+  assert.equal(editionPermalink("saved", "live", snapshot), null);
+  assert.equal(editionPermalink("weekly", "live", snapshot, null), null);
+  assert.equal(editionPermalink("weekly", "live", snapshot, {
+    from: "2026-12-11", to: "2026-12-17", availableDays: 2, items: [],
+  }), "/?date=2026-12-17&tab=weekly");
 });

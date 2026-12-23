@@ -1,9 +1,15 @@
-import { validDate } from "./data";
-import type { Mode, Snapshot, UpdateStatus } from "./types";
+import { snapshotPath, validDate } from "./data";
+import type { Mode, Snapshot, UpdateStatus, WeeklyResponse } from "./types";
 import { translator } from "./locale";
 import type { Locale } from "./locale";
 
 export type FeedTab = "highlights" | "all" | "saved" | "weekly" | "sent";
+
+export function editionPermalink(tab: FeedTab, mode: Mode, snapshot?: Snapshot, weekly?: WeeklyResponse | null): string | null {
+  if (tab === "weekly") return weekly ? snapshotPath(weekly.to, "live", "weekly") : null;
+  if (tab === "saved" || tab === "sent" || !snapshot || snapshot.status === "preview") return null;
+  return snapshotPath(snapshot.date, mode, tab === "all" ? "all" : undefined);
+}
 
 export function readView(search: string): { mode: Mode; date: string; tab: FeedTab; error: string | null } {
   const params = new URLSearchParams(search);

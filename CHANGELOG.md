@@ -4,6 +4,34 @@
 
 Repository maintenance only; not included in website navigation or build output.
 
+## 提交明细 / Commit history
+
+以下区域按 `main` 的 Git 历史自动更新；保留提交标题原文，不翻译。
+
+Generated from the Git history of `main`. Commit subjects are kept in their original language.
+
+<!-- BEGIN GENERATED COMMIT HISTORY -->
+
+- 2026-12-23 · `31224db98217` · feat: add Chinese and English website switching
+- 2026-12-22 · `3fc380c2b3db` · feat: filter Trending by AI Agent projects
+- 2026-12-21 · `c2bf602fd78c` · feat: monitor daily briefing deadlines
+- 2026-12-20 · `f9b2f005e961` · feat: cap model usage and verify production recovery
+- 2026-12-19 · `002bf6094576` · feat: archive delivered digests and verify production operations
+- 2026-12-18 · `292ea11f1746` · feat: add discovery, personal library and interest feeds
+- 2026-12-18 · `8bdb484dd301` · feat: deliver P0 reading experience and operational visibility
+- 2026-12-17 · `6ba202abffbc` · fix: use README evidence when repository descriptions are empty
+- 2026-12-16 · `6f561f547d06` · fix: enable Workers redirect error compatibility
+- 2026-12-16 · `f6df37ebe43b` · feat: add daily WeChat digest notifications
+- 2026-12-15 · `1ec21476f580` · feat: show published Chinese trends by default
+- 2026-12-15 · `80c6382c9f9c` · chore: configure production Cloudflare deployment
+- 2026-12-14 · `a20d7fb6f4c8` · docs: clarify temporary Cloudflare deployment limits
+- 2026-12-14 · `2e69824931fd` · feat: add Chinese GitHub Trending demo
+- 2026-12-13 · `9d70161a2426` · docs: add Chinese GitHub Trending technical design
+
+<!-- END GENERATED COMMIT HISTORY -->
+
+## 版本摘要 / Release highlights
+
 ## 2026-12-23
 
 - 网站支持简体中文和英文界面切换，在当前浏览器保留偏好；英文界面优先显示 GitHub 仓库原文，推送档案保留实际发送内容。 / Added a persistent Chinese/English interface switch. English mode prefers original GitHub descriptions, and archived messages remain unchanged.

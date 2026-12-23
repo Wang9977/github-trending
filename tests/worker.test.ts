@@ -114,6 +114,38 @@ test("concurrent sync requests acquire only one lease", async () => {
   assert.deepEqual(results.map((result) => result.status).sort(), ["published", "skipped"]);
 });
 
+test("a superseded sync cannot overwrite the winning snapshot or its status", async () => {
+  for (const fails of [false, true]) {
+    const time = new Date(now.getTime() + Number(fails) * 86_400_000);
+    let unblock!: () => void;
+    let signal!: () => void;
+    const stalled = new Promise<void>((resolve) => { unblock = resolve; });
+    const started = new Promise<void>((resolve) => { signal = resolve; });
+    const first = syncSnapshot(env, time, async () => {
+      signal();
+      await stalled;
+      return fails ? new Response("", { status: 503 }) : source(time)("https://example.test/trending");
+    });
+    const priorResult = fails ? assert.rejects(first, /HTTP 503/) : first.then((result) => assert.equal(result.status, "skipped"));
+    await started;
+    const newerFeed = async () => {
+      const { pubDate, items } = await (await source(time)("https://example.test/trending")).json<{ pubDate: string; items: Record<string, unknown>[] }>();
+      return Response.json({ pubDate, items: [{ ...items[0], title: "owner/winner", url: "https://github.com/owner/winner" }] });
+    };
+    try {
+      assert.equal((await syncSnapshot(env, new Date(time.getTime() + 900_000), newerFeed)).status, "published");
+    } finally {
+      unblock();
+      await priorResult;
+    }
+    const day = beijingDate(time);
+    const state = await env.DB.prepare("SELECT status, attempts FROM sync_runs WHERE day = ?").bind(day).first();
+    assert.deepEqual(state, { status: "success", attempts: 2 });
+    const saved = await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?").bind(day).first<{ payload: string }>();
+    assert.ok(saved && JSON.parse(saved.payload).items[0].name === "owner/winner");
+  }
+});
+
 test("default APIs return the published live snapshot and its history", async () => {
   await syncSnapshot(env, now, source());
   const response = await handleRequest(new Request("https://demo.test/api/trending"), env);
@@ -374,6 +406,41 @@ test("expired send leases become unknown instead of risking duplicate messages",
   `).bind(now.toISOString(), now.toISOString(), now.getTime() - 1).run();
   await assert.rejects(() => sendDailyNotification({ ...env, SERVERCHAN_SENDKEY: pushKey }, now, acceptPush), /未知/);
   assert.equal((await env.DB.prepare("SELECT status FROM notification_runs").first<{ status: string }>())?.status, "unknown");
+});
+
+test("archive write failure rolls back the claim and allows compensation without a duplicate send", async () => {
+  await syncSnapshot(env, now, source());
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  await env.DB.prepare(
+    "CREATE TRIGGER reject_test_archive BEFORE INSERT ON digest_editions BEGIN SELECT RAISE(ABORT, 'fixture archive failure'); END",
+  ).run();
+  let outbound = 0;
+  const simulated = async () => { outbound++; return Response.json({ code: 0 }); };
+  try {
+    await assert.rejects(() => sendDailyNotification(configured, now, simulated), /fixture archive failure/);
+    assert.equal(outbound, 0);
+    assert.equal(await env.DB.prepare("SELECT status FROM notification_runs WHERE kind = 'digest'").first(), null);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_test_archive").run();
+  }
+  const later = new Date(now.getTime() + 300_000);
+  assert.equal((await sendDailyNotification(configured, later, simulated)).status, "sent");
+  assert.equal((await sendDailyNotification(configured, later, simulated)).status, "skipped");
+  assert.equal(outbound, 1);
+});
+
+test("a Cloudflare event delayed across Beijing midnight does not access the new day", async () => {
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  const scheduled = new Date("2026-12-14T01:00:00Z");
+  const actual = new Date("2026-12-14T16:01:00Z");
+  const noFetch = async () => { throw new Error("No outbound requests for an expired event"); };
+  for (const cron of ["45 0 * * *", "0 1 * * *", "5 1 * * *", "10 1 * * *"]) {
+    assert.deepEqual(await runScheduled(cron, configured, actual, noFetch, scheduled.getTime()), {
+      status: "skipped", date: "2026-12-14",
+    });
+  }
+  assert.equal(await env.DB.prepare("SELECT day FROM sync_runs").first(), null);
+  assert.equal(await env.DB.prepare("SELECT day FROM notification_runs").first(), null);
 });
 
 test("08:45 prepares, 09:00 sends and later compensation does not duplicate", async () => {

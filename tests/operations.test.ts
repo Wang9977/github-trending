@@ -6,7 +6,11 @@ import { assessTiming } from "../shared/timing";
 
 const now = new Date("2026-12-19T01:20:00Z");
 const previous = "12345678-1234-1234-1234-123456789abc";
+const deployed = "12345678-1234-1234-1234-123456789abd";
+const concurrent = "12345678-1234-1234-1234-123456789abe";
 const status = JSON.stringify({ versions: [{ version_id: previous, percentage: 100 }] });
+const statusFor = (id: string) => JSON.stringify({ versions: [{ version_id: id, percentage: 100 }] });
+const deployOutput = `Uploaded github-trending-cn\nCurrent Version ID: ${deployed}\n`;
 
 test("independent monitor detects missing job, wrong date and fake successful HTML", async () => {
   const healthy = { ok: true, phase: "delivered", date: "2026-12-19", checkedAt: now.toISOString(),
@@ -98,19 +102,25 @@ test("post-deploy failure retries verification then rolls back code and still re
   const commands: string[] = [];
   let attempts = 0;
   let preflights = 0;
+  let statusChecks = 0;
   await assert.rejects(() => release({
     revision: "abcdef1234",
-    command: async (_executable, args) => { commands.push(args.join(" ")); return args.includes("status") ? status : ""; },
+    command: async (_executable, args) => {
+      commands.push(args.join(" "));
+      if (args.includes("status")) return statusChecks++ === 0 ? status : statusFor(deployed);
+      return args.includes("--keep-vars") ? deployOutput : "";
+    },
     baseline: async () => { preflights++; },
     verify: async () => { attempts++; throw new Error("Revision mismatch"); },
     wait: async () => {},
   }), /代码已回滚/);
   assert.equal(attempts, 3);
   assert.equal(preflights, 2);
+  assert.equal(statusChecks, 2);
   assert.ok(commands.at(-1)?.startsWith(`wrangler rollback ${previous} --yes`));
 });
 
-test("partially failed deploy attempts rollback, while failed rollback is never reported as recovery", async () => {
+test("a failed deploy without a verifiable version never attempts automatic rollback", async () => {
   let rollbackAttempted = false;
   await assert.rejects(() => release({
     revision: "abcdef1234",
@@ -122,6 +132,42 @@ test("partially failed deploy attempts rollback, while failed rollback is never 
     },
     baseline: async () => {},
     verify: async () => { throw new Error("Must not verify"); },
+  }), /无法确认本次 Worker 版本，未自动回滚/);
+  assert.equal(rollbackAttempted, false);
+});
+
+test("a concurrent release is never rolled back by a failed smoke check", async () => {
+  for (const activeStatus of [statusFor(concurrent), '{"versions":[]}']) {
+    let statusChecks = 0;
+    await assert.rejects(() => release({
+      revision: "abcdef1234",
+      command: async (_executable, args) => {
+        assert.ok(!args.includes("rollback"));
+        if (args.includes("status")) return statusChecks++ === 0 ? status : activeStatus;
+        return args.includes("--keep-vars") ? deployOutput : "";
+      },
+      baseline: async () => {},
+      verify: async () => { throw new Error("Revision mismatch"); },
+      wait: async () => {},
+    }), /未自动回滚/);
+    assert.equal(statusChecks, 2);
+  }
+});
+
+test("rollback failure is never reported as recovery", async () => {
+  let statusChecks = 0;
+  let rollbackAttempted = false;
+  await assert.rejects(() => release({
+    revision: "abcdef1234",
+    command: async (_executable, args) => {
+      if (args.includes("status")) return statusChecks++ === 0 ? status : statusFor(deployed);
+      if (args.includes("--keep-vars")) return deployOutput;
+      if (args.includes("rollback")) { rollbackAttempted = true; throw new Error("Cloud API unavailable"); }
+      return "";
+    },
+    baseline: async () => {},
+    verify: async () => { throw new Error("Revision mismatch"); },
+    wait: async () => {},
   }), /自动回滚或回滚后验证也失败/);
   assert.equal(rollbackAttempted, true);
 });

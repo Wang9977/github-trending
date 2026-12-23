@@ -135,14 +135,27 @@ async function deliverMessage(
       error = '上次发送未记录最终结果，请先到服务商核对，避免重复发送'
     WHERE day = ? AND kind = ? AND status = 'sending' AND lease_until <= ?
   `).bind(now.toISOString(), day, kind, now.getTime()).run();
-  const claim = await env.DB.prepare(`
+  const claimStatement = env.DB.prepare(`
     INSERT INTO notification_runs (day, kind, status, started_at, updated_at, lease_until)
     VALUES (?, ?, 'sending', ?, ?, ?)
     ON CONFLICT(day, kind) DO UPDATE SET
       status = 'sending', started_at = excluded.started_at, updated_at = excluded.updated_at,
       lease_until = excluded.lease_until, attempts = notification_runs.attempts + 1, error = NULL
     WHERE notification_runs.status = 'failed' AND notification_runs.attempts < ?
-  `).bind(day, kind, now.toISOString(), now.toISOString(), now.getTime() + 90_000, MAX_ATTEMPTS).run();
+  `).bind(day, kind, now.toISOString(), now.toISOString(), now.getTime() + 90_000, MAX_ATTEMPTS);
+  const [claim, frozen] = edition ? await env.DB.batch<{ payload: string }>([
+    env.DB.prepare(`
+      INSERT INTO digest_editions (date, payload, created_at)
+      SELECT ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM notification_runs WHERE day = ? AND kind = ?
+          AND NOT (status = 'failed' AND attempts < ?)
+      )
+      ON CONFLICT(date) DO NOTHING
+    `).bind(day, JSON.stringify(edition), edition.createdAt, day, kind, MAX_ATTEMPTS),
+    claimStatement,
+    env.DB.prepare("SELECT payload FROM digest_editions WHERE date = ?").bind(day),
+  ]).then(([, claimed, stored]) => [claimed, stored.results[0]] as const) : [await claimStatement.run(), undefined] as const;
   if (claim.meta.changes === 0) {
     const existing = await env.DB.prepare("SELECT status, attempts FROM notification_runs WHERE day = ? AND kind = ?")
       .bind(day, kind).first<Delivery>();
@@ -158,13 +171,14 @@ async function deliverMessage(
   }
 
   if (edition) {
-    await env.DB.prepare("INSERT OR IGNORE INTO digest_editions (date, payload, created_at) VALUES (?, ?, ?)")
-      .bind(day, JSON.stringify(edition), edition.createdAt).run();
-    const frozen = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date = ?")
-      .bind(day).first<{ payload: string }>();
-    if (!frozen) throw new AppError("推送档案保存失败，未请求微信服务");
-    const saved: DigestEdition = JSON.parse(frozen.payload);
-    message = { title: saved.title, desp: saved.desp };
+    if (!frozen) return failDelivery(env, day, kind, "failed", "推送档案未保存，未请求微信服务");
+    try {
+      const saved: DigestEdition = JSON.parse(frozen.payload);
+      message = { title: saved.title, desp: saved.desp };
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return failDelivery(env, day, kind, "failed", "推送档案无法解析，未请求微信服务");
+    }
   }
 
   let response: Response;

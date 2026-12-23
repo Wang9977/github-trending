@@ -6,6 +6,14 @@ import { isRecord, SITE_URL } from "../shared/data";
 
 type Command = (executable: string, args: string[], capture?: boolean) => Promise<string>;
 
+class CommandFailure extends Error {
+  constructor(message: string, readonly stdout: string) { super(message); }
+}
+
+function deployedVersion(output: string): string | null {
+  return output.match(/^Current Version ID:\s*([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\s*$/im)?.[1] ?? null;
+}
+
 export function previousVersion(text: string): string {
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed) || !Array.isArray(parsed.versions) || parsed.versions.length !== 1 ||
@@ -58,7 +66,15 @@ export async function release(options: {
   try { await options.baseline(); }
   catch (error) { throw new Error(`发布前预检失败，未执行迁移或部署：${error instanceof Error ? error.message : "站点不可连接"}`); }
   await command("npx", ["wrangler", "d1", "migrations", "apply", "github-trending", "--remote", "-y"]);
-  const rollback = async (failure: unknown): Promise<never> => {
+  const rollback = async (failure: unknown, deployed: string | null): Promise<never> => {
+    const detail = failure instanceof Error ? failure.message : "未知发布错误";
+    if (!deployed) throw new Error(`发布失败且无法确认本次 Worker 版本，未自动回滚：${detail}`);
+    let active: string;
+    try { active = previousVersion(await command("npx", ["wrangler", "deployments", "status", "--json"], true)); }
+    catch {
+      throw new Error(`发布失败且无法确认当前线上版本，未自动回滚：${detail}`);
+    }
+    if (active !== deployed) throw new Error(`发布失败；线上版本 ${active} 不是本次发布的 ${deployed}，未自动回滚：${detail}`);
     try {
       await command("npx", ["wrangler", "rollback", previous, "--yes", "--message", "Verified release failed"]);
       await options.baseline();
@@ -67,15 +83,19 @@ export async function release(options: {
     }
     throw new Error(`新版本发布或冒烟检查失败，代码已回滚到 ${previous}；数据库迁移未撤销。${failure instanceof Error ? failure.message : ""}`);
   };
-  try { await command("npx", ["wrangler", "deploy", "--keep-vars", "--var", `BUILD_REVISION:${options.revision}`]); }
-  catch (error) { return rollback(error); }
+  let deployed: string | null;
+  try {
+    deployed = deployedVersion(await command("npx", ["wrangler", "deploy", "--keep-vars", "--var", `BUILD_REVISION:${options.revision}`], true));
+  } catch (error) {
+    return rollback(error, error instanceof CommandFailure ? deployedVersion(error.stdout) : null);
+  }
   let failure: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try { await options.verify(); return { revision: options.revision, previousVersion: previous }; }
     catch (error) { failure = error; }
     if (attempt < 2) await (options.wait?.() ?? new Promise((done) => setTimeout(done, 5000)));
   }
-  return rollback(failure);
+  return rollback(failure, deployed);
 }
 
 const execute: Command = async (executable, args, capture = false) => {
@@ -84,7 +104,8 @@ const execute: Command = async (executable, args, capture = false) => {
     encoding: "utf8", stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
     timeout: 900_000, env: { ...process.env, CI: "true" },
   });
-  if (result.error || result.status !== 0) throw new Error(`${executable} 执行失败（${result.status ?? result.error?.message}）`);
+  if (executable === "npx" && args[1] === "deploy" && result.stdout) process.stdout.write(result.stdout);
+  if (result.error || result.status !== 0) throw new CommandFailure(`${executable} 执行失败（${result.status ?? result.error?.message}）`, result.stdout ?? "");
   return result.stdout ?? "";
 };
 

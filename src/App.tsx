@@ -4,8 +4,8 @@ import {
   ArrowUpRight, AlertCircle, CalendarDays, ChevronDown, Clock3, Copy,
   Bookmark, Download, GitBranch, GitFork, Globe2, RefreshCw, Search, Star, Terminal, X,
 } from "lucide-react";
-import { SITE_URL, SOURCE_PAGE, filterRepositories, isStale, nextUpdate, snapshotPath } from "../shared/data";
-import { readView, readingStatus } from "../shared/view";
+import { SITE_URL, SOURCE_PAGE, filterRepositories, isStale, nextUpdate } from "../shared/data";
+import { editionPermalink, readView, readingStatus } from "../shared/view";
 import { TOPICS, discoveryLabel, selectHighlights, topicsFor } from "../shared/discovery";
 import type { TopicId } from "../shared/discovery";
 import { MAX_LIBRARY_BYTES, mergeLibrary, parseLibrary } from "../shared/library";
@@ -210,8 +210,7 @@ export default function App() {
   const topicLabel = (entry: typeof TOPICS[number]) => locale === "en" ? englishTopics[entry.id] : entry.label;
   const historical = Boolean(view.date && data && view.date < data.update.date);
   const stale = snapshot && !sample && !historical && isStale(snapshot.sourceUpdatedAt);
-  const fixedPath = selectedTab === "saved" ? null : selectedTab === "weekly" && weekly
-    ? snapshotPath(weekly.to, "live", "weekly") : snapshot ? snapshotPath(snapshot.date, view.mode, selectedTab === "all" ? "all" : undefined) : null;
+  const fixedPath = editionPermalink(selectedTab, view.mode, snapshot, weekly);
   const activeLoading = selectedTab === "saved" ? false : selectedTab === "weekly" ? weeklyLoading : loading;
   const activeError = view.error || (selectedTab === "saved" ? null : selectedTab === "weekly" ? weeklyError : error);
   const notificationText = data ? {

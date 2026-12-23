@@ -139,7 +139,13 @@ async function performScheduled(cron: string, env: Env, now: Date, fetcher: type
   throw new AppError("未识别的定时规则，未执行同步或推送", 400);
 }
 
-export async function runScheduled(cron: string, env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
+export async function runScheduled(cron: string, env: Env, now = new Date(), fetcher: typeof fetch = fetch, scheduledTime = now.getTime()) {
+  const scheduledDate = beijingDate(new Date(scheduledTime));
+  const actualDate = beijingDate(now);
+  if (scheduledDate !== actualDate) {
+    console.warn(JSON.stringify({ event: "cross_day_cron_skipped", cron, scheduledDate, actualDate }));
+    return { status: "skipped" as const, date: scheduledDate };
+  }
   try {
     return await performScheduled(cron, env, now, fetcher);
   } catch (error) {
@@ -155,6 +161,6 @@ export async function runScheduled(cron: string, env: Env, now = new Date(), fet
 export default {
   fetch: handleRequest,
   async scheduled(event, env) {
-    await runScheduled(event.cron, env);
+    await runScheduled(event.cron, env, new Date(), fetch, event.scheduledTime);
   },
 } satisfies ExportedHandler<Env>;

@@ -160,6 +160,8 @@ export async function generateSummary(
 
 export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof fetch = fetch, refresh = false) {
   const day = beijingDate(now);
+  const started = performance.now();
+  const leaseClock = () => now.getTime() + (performance.now() - started);
   const claim = await env.DB.prepare(`
     INSERT INTO sync_runs (day, status, started_at, lease_until)
     VALUES (?, 'running', ?, ?)
@@ -167,14 +169,16 @@ export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof f
       status = 'running', started_at = excluded.started_at,
       lease_until = excluded.lease_until, attempts = sync_runs.attempts + 1, error = NULL
     WHERE (sync_runs.status != 'success' OR ?)
-      AND (sync_runs.status != 'running' OR sync_runs.lease_until < ?)
+      AND (sync_runs.status != 'running' OR sync_runs.lease_until <= ?)
       AND sync_runs.attempts < ?
-  `).bind(day, now.toISOString(), now.getTime() + 900_000, refresh ? 1 : 0, now.getTime(), MAX_SYNC_ATTEMPTS).run();
-  if (claim.meta.changes === 0) {
+    RETURNING attempts
+  `).bind(day, now.toISOString(), now.getTime() + 900_000, refresh ? 1 : 0, now.getTime(), MAX_SYNC_ATTEMPTS)
+    .first<{ attempts: number }>();
+  if (!claim) {
     const run = await env.DB.prepare("SELECT status, attempts, lease_until FROM sync_runs WHERE day = ?")
       .bind(day).first<{ status: string; attempts: number; lease_until: number }>();
     if (run && run.attempts >= MAX_SYNC_ATTEMPTS && (refresh || run.status !== "success") &&
-        (run.status !== "running" || run.lease_until < now.getTime())) {
+        (run.status !== "running" || run.lease_until <= now.getTime())) {
       throw new AppError(`已达到当日榜单生成尝试上限（${MAX_SYNC_ATTEMPTS} 次）`, 429);
     }
     return { status: "skipped" as const, date: day };
@@ -232,18 +236,32 @@ export async function syncSnapshot(env: Env, now = new Date(), fetcher: typeof f
     snapshot.date = day;
     snapshot.status = "published";
     snapshot.publishedAt = publishedAt;
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO snapshots (date, payload, published_at, first_published_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET payload = excluded.payload, published_at = excluded.published_at")
-        .bind(day, JSON.stringify(snapshot), publishedAt, publishedAt),
-      env.DB.prepare("UPDATE sync_runs SET status = 'success', lease_until = 0, error = NULL WHERE day = ?").bind(day),
+    const finishedAt = leaseClock();
+    const [published] = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO snapshots (date, payload, published_at, first_published_at)
+        SELECT ?, ?, ?, ? FROM sync_runs
+        WHERE day = ? AND attempts = ? AND status = 'running' AND lease_until > ?
+        ON CONFLICT(date) DO UPDATE SET payload = excluded.payload, published_at = excluded.published_at
+      `).bind(day, JSON.stringify(snapshot), publishedAt, publishedAt, day, claim.attempts, finishedAt),
+      env.DB.prepare(`
+        UPDATE sync_runs SET status = 'success', lease_until = 0, error = NULL
+        WHERE day = ? AND attempts = ? AND status = 'running' AND lease_until > ?
+      `).bind(day, claim.attempts, finishedAt),
     ]);
+    if (published.meta.changes === 0) {
+      console.warn(JSON.stringify({ event: "sync_lease_lost", day, attempt: claim.attempts }));
+      return { status: "skipped" as const, date: day };
+    }
     console.info(JSON.stringify({ event: "sync_success", day, count: snapshot.items.length }));
     return { status: "published" as const, date: day };
   } catch (error) {
     const message = error instanceof AppError ? error.message : "同步任务异常，请查看服务端日志";
     console.error("sync_failed", day, error);
-    await env.DB.prepare("UPDATE sync_runs SET status = 'failed', lease_until = 0, error = ? WHERE day = ?")
-      .bind(message, day).run();
+    await env.DB.prepare(`
+      UPDATE sync_runs SET status = 'failed', lease_until = 0, error = ?
+      WHERE day = ? AND attempts = ? AND status = 'running' AND lease_until > ?
+    `).bind(message, day, claim.attempts, leaseClock()).run();
     throw error;
   }
 }
