@@ -700,6 +700,29 @@ test("legacy sent messages are not reconstructed or resent as if archived", asyn
   assert.equal((await handleRequest(new Request("https://demo.test/api/briefings"), env)).status, 404);
 });
 
+test("rankings advertise only accepted briefing archives for the displayed date", async () => {
+  const day = beijingDate(now);
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  const nextDay = beijingDate(tomorrow);
+  await syncSnapshot(env, now, source());
+  const ranking = async (query = ""): Promise<TrendingResponse> => {
+    const response = await handleRequest(new Request(`https://demo.test/api/trending${query}`), env);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
+  await assert.rejects(() => sendDailyNotification(configured, now, async () => new Response("", { status: 429 })), /429/);
+  assert.equal((await ranking()).hasSentBriefing, false);
+  await sendDailyNotification(configured, now, acceptPush);
+  assert.equal((await ranking()).hasSentBriefing, true);
+
+  await syncSnapshot(env, tomorrow, source(tomorrow));
+  assert.equal((await ranking()).hasSentBriefing, false);
+  assert.equal((await ranking(`?date=${nextDay}`)).hasSentBriefing, false);
+  assert.equal((await ranking(`?date=${day}`)).hasSentBriefing, true);
+  assert.equal((await ranking(`?mode=demo&date=${day}`)).hasSentBriefing, false);
+});
+
 test("delivery selection prefers not-yet-pushed projects without modifying ranks", () => {
   const projects = Array.from({ length: 5 }, (_, index) => ({
     rank: index + 1, name: `owner/repo-${index}`, url: `https://github.com/owner/repo-${index}`,

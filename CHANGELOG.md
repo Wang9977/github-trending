@@ -33,6 +33,11 @@ Generated from the Git history of `main`. Commit subjects are kept in their orig
 
 ## 版本摘要 / Release highlights
 
+## 2026-12-24
+
+- 简化榜单首屏：保留搜索和视图切换，将用途、语言、历史日期和刷新集中到可折叠的筛选面板；兴趣、RSS 和备份移到榜单下方。 / Simplified the rankings layout by grouping filters in a collapsible panel and moving interests, RSS, and backups below the rankings.
+- 同一天有已受理的推送档案时，榜单标题旁提供微信早报原文入口，区分网页精选和实际发送版本。 / Added a direct link to the same date’s accepted WeChat briefing, separate from website highlights.
+
 ## 2026-12-23
 
 - 网站支持简体中文和英文界面切换，在当前浏览器保留偏好；英文界面优先显示 GitHub 仓库原文，推送档案保留实际发送内容。 / Added a persistent Chinese/English interface switch. English mode prefers original GitHub descriptions, and archived messages remain unchanged.

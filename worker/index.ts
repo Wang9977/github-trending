@@ -104,7 +104,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (mode === "demo") {
       const snapshot = demoSnapshot(date ?? undefined);
       if (!snapshot) throw new AppError("没有该日期的演示快照", 404);
-      return json({ snapshot: decorateSnapshot(snapshot, []), lastRun: null, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
+      return json({ snapshot: decorateSnapshot(snapshot, []), hasSentBriefing: false, lastRun: null, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
     }
     const row = date
       ? await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?").bind(date).first<{ payload: string }>()
@@ -114,8 +114,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const lastRun = date
       ? await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs WHERE day = ?").bind(date).first<RunStatus>()
       : await env.DB.prepare("SELECT status, started_at, NULL AS error FROM sync_runs ORDER BY day DESC LIMIT 1").first<RunStatus>();
-    const history = await readHistory(env.DB, snapshot.date, 8);
-    return json({ snapshot: decorateSnapshot(snapshot, history), lastRun, summaryConfigured: summaryConfigured(env), update: await updateStatus(env) } satisfies TrendingResponse);
+    const [history, update, briefing] = await Promise.all([
+      readHistory(env.DB, snapshot.date, 8),
+      updateStatus(env),
+      snapshot.status === "published"
+        ? env.DB.prepare("SELECT 1 FROM digest_editions WHERE date = ? AND accepted_at IS NOT NULL").bind(snapshot.date).first()
+        : null,
+    ]);
+    return json({ snapshot: decorateSnapshot(snapshot, history), hasSentBriefing: Boolean(briefing), lastRun, summaryConfigured: summaryConfigured(env), update } satisfies TrendingResponse);
   } catch (error) {
     console.error("api_error", url.pathname, error);
     return json({

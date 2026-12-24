@@ -5,7 +5,7 @@ import {
   Bookmark, Download, GitBranch, GitFork, Globe2, RefreshCw, Search, Star, Terminal, X,
 } from "lucide-react";
 import { SITE_URL, SOURCE_PAGE, filterRepositories, isStale, nextUpdate } from "../shared/data";
-import { editionPermalink, readView, readingStatus } from "../shared/view";
+import { editionPermalink, readView, readingStatus, sentBriefingPermalink } from "../shared/view";
 import { TOPICS, discoveryLabel, selectHighlights, topicsFor } from "../shared/discovery";
 import type { TopicId } from "../shared/discovery";
 import { MAX_LIBRARY_BYTES, mergeLibrary, parseLibrary } from "../shared/library";
@@ -124,6 +124,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState("");
   const [topic, setTopic] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [weekly, setWeekly] = useState<WeeklyResponse | null>(null);
   const [weeklyError, setWeeklyError] = useState<string | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
@@ -211,6 +212,8 @@ export default function App() {
   const historical = Boolean(view.date && data && view.date < data.update.date);
   const stale = snapshot && !sample && !historical && isStale(snapshot.sourceUpdatedAt);
   const fixedPath = editionPermalink(selectedTab, view.mode, snapshot, weekly);
+  const briefingPath = sentBriefingPermalink(selectedTab, data);
+  const activeFilters = Number(language !== "all") + Number(topic !== "all");
   const activeLoading = selectedTab === "saved" ? false : selectedTab === "weekly" ? weeklyLoading : loading;
   const activeError = view.error || (selectedTab === "saved" ? null : selectedTab === "weekly" ? weeklyError : error);
   const notificationText = data ? {
@@ -292,7 +295,6 @@ export default function App() {
     <>
       <header className="site-header"><div className="header-inner">
         <a className="brand" href="/" aria-label={t("开源早报首页", "Open Source Daily home")}><span className="brand-icon"><Terminal size={22} /></span><span><strong>{t("开源早报", "Open Source Daily")}<span className="brand-dot">.</span></strong><small>{t("GITHUB TRENDING · 中文版", "GITHUB TRENDING")}</small></span></a>
-        <nav aria-label={t("主导航", "Main navigation")}><a href="/">{t("每日精选", "Daily highlights")}</a><a href="/?tab=weekly">{t("近7日周报", "Weekly roundup")}</a><a href="/?tab=sent">{t("推送档案", "Briefing archive")}</a><a href="#subscriptions">{t("兴趣与订阅", "Subscriptions")}</a></nav>
         <LocaleSwitch {...localeControl} />
         <a className="github-link" href="https://github.com/Wang9977/github-trending" target="_blank" rel="noreferrer"><GitBranch size={16} /><span>GitHub</span></a>
       </div></header>
@@ -301,6 +303,7 @@ export default function App() {
         <section className="edition-heading">
           <div><p className="eyebrow">{selectedTab === "saved" ? t("仅保存在当前浏览器 · 可导出迁移", "Stored in this browser · Export to transfer") : sample ? t("独立演示 · 非真实排名", "Demo · Sample rankings") : t("每天 3 分钟，发现值得了解的开源项目", "Discover open source projects in three minutes a day")}</p><h1>{selectedTab === "saved" ? t("我的收藏", "My bookmarks") : selectedTab === "weekly" ? t("近7日", "Last 7 days") : snapshot?.date ?? (view.date || t("今日", "Today"))} <span>{selectedTab === "saved" ? "" : selectedTab === "weekly" ? t("开源周报", "Open source roundup") : sample ? t("演示榜单", "Demo rankings") : t("开源早报", "Open Source Daily")}</span></h1></div>
           <div className="edition-actions">
+            {briefingPath && <a className="fixed-link" href={briefingPath}>{t("查看微信早报原文", "View the WeChat briefing as sent")}<ArrowUpRight size={13} /></a>}
             {fixedPath && <><a href={fixedPath} className="fixed-link">{t("本期固定链接", "Edition permalink")}<ArrowUpRight size={13} /></a><button type="button" className="icon-button" aria-label={t("复制本期链接", "Copy edition link")} onClick={copyLink}><Copy size={16} /></button></>}
           </div>
         </section>
@@ -314,18 +317,23 @@ export default function App() {
         {status?.warning && selectedTab !== "saved" && selectedTab !== "weekly" && <p className="state-explanation">{status.message}</p>}
         {stale && selectedTab !== "saved" && selectedTab !== "weekly" && <p className="inline-warning"><AlertCircle size={14} />{t("源数据已超过 12 小时，请留意榜单日期和来源时间。", "Source data is over 12 hours old. Check the edition and source timestamps.")}</p>}
         <div className="reading-tabs" role="tablist" aria-label={t("阅读方式", "Reading view")}>
-          {([["highlights", view.date ? t("本期精选", "Edition highlights") : t("今日精选", "Today’s highlights")], ["all", t("完整原榜", "Full rankings")], ["saved", t(`收藏 ${library.saved.length}`, `Saved ${library.saved.length}`)], ["weekly", t("近7日周报", "Weekly roundup")]] as const).map(([id, label]) =>
+          {([["highlights", t("网页精选", "Website highlights")], ["all", t("完整原榜", "Full rankings")], ["saved", t(`收藏 ${library.saved.length}`, `Saved ${library.saved.length}`)], ["weekly", t("近7日周报", "Weekly roundup")]] as const).map(([id, label]) =>
             <button type="button" role="tab" aria-selected={selectedTab === id} key={id} onClick={() => navigate(view.date, id)}>{label}</button>)}
         </div>
         <div className="toolbar">
           <div className="search-field"><Search size={17} /><input type="search" aria-label={t("搜索项目", "Search projects")} placeholder={t("搜索项目、用途或中文简介", "Search projects or descriptions")} value={query} onChange={(event) => setQuery(event.target.value)} />{query && <button type="button" aria-label={t("清空搜索", "Clear search")} onClick={() => setQuery("")}><X size={14} /></button>}</div>
-          <div className="select-field"><select aria-label={t("当前榜单语言筛选", "Filter by programming language")} value={language} onChange={(event) => setLanguage(event.target.value)}><option value="all">{t("全部语言", "All languages")}</option>{languages.map((entry) => <option key={entry}>{entry}</option>)}</select><ChevronDown size={13} /></div>
-          {selectedTab !== "saved" && <div className="select-field date-select"><CalendarDays size={14} /><select aria-label={t("选择快照日期", "Select edition date")} value={view.date} onChange={(event) => navigate(event.target.value)}><option value="">{sample ? t("最新演示", "Latest demo") : selectedTab === "weekly" ? t("最近7日", "Last 7 days") : t("最新榜单", "Latest rankings")}</option>{view.date && !dates.includes(view.date) && <option value={view.date}>{view.date}</option>}{dates.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select><ChevronDown size={13} /></div>}
-          <button type="button" className="icon-button refresh-button" aria-label={t("重新加载榜单", "Reload rankings")} disabled={loading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} className={loading ? "spinning" : ""} /></button>
+          <button type="button" className="filter-toggle" aria-expanded={filtersOpen} aria-controls="ranking-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+            {t("筛选", "Filters")}{activeFilters > 0 && ` (${activeFilters})`}<ChevronDown size={14} />
+          </button>
         </div>
-        <div className="topic-filter"><label htmlFor="topic-filter">{t("用途", "Topic")}</label><select id="topic-filter" value={topic} onChange={(event) => setTopic(event.target.value)}><option value="all">{t("全部用途", "All topics")}</option>{TOPICS.map((entry) => <option key={entry.id} value={entry.id}>{topicLabel(entry)}</option>)}</select><span>{t("根据资料关键词归类，可能不完整", "Keyword-based tags may be incomplete")}</span></div>
-        <div className="list-meta"><span>{selectedTab === "highlights" ? t(`本站精选 ${filtered.length} 项 · 非 GitHub 推荐排名`, `${filtered.length} editorial picks · Not an official GitHub ranking`) : selectedTab === "weekly" ? t(`本周汇总 ${filtered.length} 项 · 按出现天数排序`, `${filtered.length} projects · Ordered by days listed`) : t(`找到 ${filtered.length} 个项目 · ${selectedTab === "all" ? "保留原始顺序" : "本机保存顺序"}`, `${filtered.length} projects · ${selectedTab === "all" ? "Original order" : "Bookmark order"}`)}</span><span>{selectedTab === "highlights" && library.interests.length ? t("已应用本机兴趣", "Local interests applied") : t("原榜名次见卡片", "Original ranks on cards")}</span></div>
-        {language !== "all" && <p className="filter-note">{t(`仅筛选当前全语言榜单，不代表 ${language} 专属榜单。`, `This filters the current list, not GitHub’s separate ${language} ranking.`)}</p>}
+        <div className="ranking-filters" id="ranking-filters" hidden={!filtersOpen}>
+          <div className="select-field"><select id="topic-filter" aria-label={t("用途", "Topic")} value={topic} onChange={(event) => setTopic(event.target.value)}><option value="all">{t("全部用途", "All topics")}</option>{TOPICS.map((entry) => <option key={entry.id} value={entry.id}>{topicLabel(entry)}</option>)}</select><ChevronDown size={13} /></div>
+          <div className="select-field"><select aria-label={t("当前榜单语言筛选", "Filter by programming language")} value={language} onChange={(event) => setLanguage(event.target.value)}><option value="all">{t("全部语言", "All languages")}</option>{languages.map((entry) => <option key={entry}>{entry}</option>)}</select><ChevronDown size={13} /></div>
+          {selectedTab !== "saved" && <><div className="select-field date-select"><CalendarDays size={14} /><select aria-label={t("选择快照日期", "Select edition date")} value={view.date} onChange={(event) => navigate(event.target.value)}><option value="">{sample ? t("最新演示", "Latest demo") : selectedTab === "weekly" ? t("最近7日", "Last 7 days") : t("最新榜单", "Latest rankings")}</option>{view.date && !dates.includes(view.date) && <option value={view.date}>{view.date}</option>}{dates.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select><ChevronDown size={13} /></div>
+          <button type="button" className="icon-button refresh-button" aria-label={t("重新加载榜单", "Reload rankings")} disabled={activeLoading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} className={activeLoading ? "spinning" : ""} /></button></>}
+          {language !== "all" && <p className="filter-note">{t(`仅筛选当前全语言榜单，不代表 ${language} 专属榜单。`, `This filters the current list, not GitHub’s separate ${language} ranking.`)}</p>}
+        </div>
+        {!activeLoading && !activeError && <p className="list-meta" role="status">{t(`${filtered.length} 个项目`, `${filtered.length} projects`)}{topic !== "all" ? ` · ${TOPICS.filter((entry) => entry.id === topic).map(topicLabel).join("")}` : ""}{language !== "all" ? ` · ${language}` : ""}</p>}
         {activeLoading ? <div className="projects-grid" aria-busy="true" aria-label={t("正在加载榜单", "Loading rankings")}>{Array.from({ length: 4 }, (_, index) => <div className="skeleton-card" key={index}><div /><div /><div /></div>)}</div> :
           activeError ? <div className="empty-state" role="alert"><AlertCircle size={28} /><h2>{t("暂时没能取得榜单", "Could not load the rankings")}</h2><p>{t(activeError, view.error ? "This link has an invalid date or view." : "The requested edition is unavailable.")}</p><p>{t("不会自动用其他日期或演示数据替代。", "No other date or demo data will be substituted.")}</p><a className="primary-button" href="/">{t("返回今日榜单", "Back to today’s rankings")}</a>{!view.error && <button type="button" onClick={() => setRefresh((value) => value + 1)}>{t("重新尝试", "Try again")}</button>}</div> :
             filtered.length ? <div className="projects-grid">{filtered.map((item) => {
@@ -337,22 +345,23 @@ export default function App() {
                 context={selectedTab === "saved" ? t(`收藏自 ${date} 的快照；原榜名次不代表今日排名`, `Saved from ${date}; rank is from that edition`) : selectedTab === "weekly" ? t(`本周出现 ${week?.appearances} 天 · 最佳原榜 #${week?.bestRank} · 最近 ${date}`, `Listed ${week?.appearances} days · Best original rank #${week?.bestRank} · Last seen ${date}`) : undefined} />;
             })}</div> :
               <div className="empty-state"><Search size={28} /><h2>{selectedTab === "saved" ? t("还没有匹配的收藏", "No matching bookmarks") : t("没有匹配的项目", "No matching projects")}</h2><p>{selectedTab === "saved" ? t("在项目卡片点击“稍后看”，内容会保存在当前浏览器。", "Use “Save for later” on a project card to bookmark it in this browser.") : t("试试其他关键词、用途或语言；兴趣偏好可在下方调整。", "Try other keywords, topics or languages, or adjust your interests below.")}</p><button type="button" className="primary-button" onClick={() => { setQuery(""); setLanguage("all"); setTopic("all"); }}>{t("清除筛选", "Clear filters")}</button></div>}
-        {!activeLoading && !activeError && <p className="list-end">{t(`已展示 ${filtered.length} 个项目。用途标签基于文本规则，不代表质量背书。`, `Showing ${filtered.length} projects. Keyword-based tags are not endorsements.`)}</p>}
         {snapshot && selectedTab !== "saved" && selectedTab !== "weekly" && <details className="source-details"><summary>{t("本期数据与更新说明", "Edition data and updates")}<ChevronDown size={14} /></summary><div>
           <p>{status?.message}</p>
           <p>{t("源数据：", "Source: ")}{time(snapshot.sourceUpdatedAt, locale)} · {t("本站读取：", "Fetched: ")}{snapshot.fetchedAt ? time(snapshot.fetchedAt, locale) : t("演示无采集", "Not fetched for demo")} · {t("中文发布：", "Chinese edition published: ")}{snapshot.publishedAt ? time(snapshot.publishedAt, locale) : t("尚未发布", "Not yet published")}{t("（北京时间）", " (Beijing time)")}</p>
           {!sample && <p>{historical ? t("你正在阅读历史快照，以下通知状态为今日运行情况。", "You’re viewing a historical snapshot; the notification status below is for today. ") : ""}{notificationText}</p>}
+          <p>{t("网页精选会随本机兴趣和筛选变化，不是 GitHub 推荐排名。微信早报保留发送时的内容。用途标签基于文本规则，可能不完整。", "Website highlights follow local interests and filters, not an official GitHub ranking. The WeChat briefing is preserved as sent. Keyword-based tags may be incomplete.")}</p>
           <p>{t("这里是每日快照，不是实时榜单。部分简介由模型依据公开资料整理，请结合来源判断。", "This is a daily snapshot, not a live ranking. English mode shows the original description where available. Chinese summaries are based on public sources.")}</p>
         </div></details>}
-        <section className="reader-settings" id="subscriptions"><h2>{t("兴趣、订阅与本机数据", "Interests, subscriptions and local data")}</h2><p>{t("兴趣只影响本站精选和你复制的 RSS 内容，不改变原榜，也不会改变现有微信接收人。反馈仅存在本机，不会自动发送给作者。", "Interests shape highlights and your RSS feed, not the original rankings or WeChat recipients. Feedback stays in this browser unless you submit it separately.")}</p>
+        <details className="reader-settings source-details" id="subscriptions"><summary>{t("兴趣、订阅与本机数据", "Interests, subscriptions and local data")}<ChevronDown size={14} /></summary><p>{t("兴趣只影响本站精选和你复制的 RSS 内容，不改变原榜，也不会改变现有微信接收人。反馈仅存在本机，不会自动发送给作者。", "Interests shape highlights and your RSS feed, not the original rankings or WeChat recipients. Feedback stays in this browser unless you submit it separately.")}</p>
           <div className="interest-options">{TOPICS.map((entry) => <label key={entry.id}><input type="checkbox" checked={library.interests.includes(entry.id)} onChange={(event) => setInterest(entry.id, event.target.checked)} />{topicLabel(entry)}</label>)}</div>
           <div className="subscription-links"><a href={`/api/feed?period=daily${library.interests.length ? `&topics=${library.interests.join(",")}` : ""}`} target="_blank" rel="noreferrer">{t("按兴趣订阅日更 RSS", "Daily RSS for your interests (Chinese)")}<ArrowUpRight size={13} /></a><a href={`/api/feed?period=weekly${library.interests.length ? `&topics=${library.interests.join(",")}` : ""}`} target="_blank" rel="noreferrer">{t("按兴趣订阅周报 RSS", "Weekly RSS for your interests (Chinese)")}<ArrowUpRight size={13} /></a></div>
           <p>{t("将 RSS 链接复制到阅读器即可订阅。周报汇总最近 7 日本站已有数据，不是 GitHub 官方周榜；每自然周使用同一订阅条目，周内更新内容，不额外发送微信。", "Copy a feed URL into an RSS reader to subscribe. The roundup uses this site’s last seven days of data, not GitHub’s official weekly ranking. The feed updates one entry per calendar week and does not send extra WeChat messages.")}</p>
           <div className="backup-actions"><button type="button" onClick={exportLibrary}><Download size={14} />{t("导出收藏与偏好", "Export bookmarks and preferences")}</button><label>{t("导入合并备份", "Import and merge backup")}<input type="file" accept=".json,application/json" aria-label={t("导入收藏备份", "Import bookmark backup")} onChange={importLibrary} /></label></div>
           <p>{t("换手机或浏览器：先导出 JSON，再在另一设备导入合并。无账号、不会自动云同步；清理浏览器数据可能丢失收藏。导入仅支持本站格式（最多 1 MB / 500 项）。", "To move your data, export JSON and import it on the other device or browser. There is no account or cloud sync, and clearing browser data may remove bookmarks. Import accepts only this site’s format (up to 1 MB or 500 items).")}</p>
-        </section>
-        <section className="about-panel" id="about-data"><Terminal size={22} /><div><h2>{t("开源无国界，发现无门槛。", "Find open source projects worth exploring")}</h2><p>{t("08:45 准备中文榜单，09:00 触发微信早报。上游数据与消息投递可能延迟；失败时保留已有榜单，不伪造今日内容。", "The Chinese rankings are prepared at 08:45 and the WeChat briefing starts at 09:00 Beijing time. Source data and delivery may be delayed. If an update fails, the previous edition stays available.")}</p><div className="about-links"><a href={SOURCE_PAGE} target="_blank" rel="noreferrer">{t("数据来源", "Data source")}<ArrowUpRight size={12} /></a><a href="https://github.com/trending?since=daily" target="_blank" rel="noreferrer">{t("GitHub 原榜", "GitHub Trending")}<ArrowUpRight size={12} /></a></div></div></section>
+        </details>
+        <details className="source-details" id="about-data"><summary>{t("关于开源早报", "About Open Source Daily")}<ChevronDown size={14} /></summary><p>{t("08:45 准备中文榜单，09:00 触发微信早报。上游数据与消息投递可能延迟；失败时保留已有榜单，不伪造今日内容。", "The Chinese rankings are prepared at 08:45 and the WeChat briefing starts at 09:00 Beijing time. Source data and delivery may be delayed. If an update fails, the previous edition stays available.")}</p><div className="about-links"><a href={SOURCE_PAGE} target="_blank" rel="noreferrer">{t("数据来源", "Data source")}<ArrowUpRight size={12} /></a><a href="https://github.com/trending?since=daily" target="_blank" rel="noreferrer">{t("GitHub 原榜", "GitHub Trending")}<ArrowUpRight size={12} /></a></div>
         <p className="schedule-note"><Clock3 size={14} />{t("下次计划推送：", "Next scheduled briefing: ")}{time(nextUpdate(), locale)}{t(" 北京时间；触发不等于手机已送达。", " Beijing time. Scheduling does not confirm delivery.")}</p>
+        </details>
       </main>
       <footer className="site-footer"><span>{t("开源早报 · 为好奇心而构建", "Open Source Daily · Built for curious developers")}</span><a href="/?tab=sent">{t("实际推送档案", "Briefing archive")}</a><a href={sample ? "/" : "/?mode=demo"}>{sample ? t("返回真实榜单", "Back to live rankings") : t("查看独立演示", "View demo")}</a><a href="https://github.com/Wang9977/github-trending" target="_blank" rel="noreferrer">{t("开源代码", "Source code")}<GitBranch size={13} /></a></footer>
     </>

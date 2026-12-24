@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { demoSnapshot } from "../shared/demo";
-import { editionPermalink, readView, readingStatus } from "../shared/view";
+import { editionPermalink, readView, readingStatus, sentBriefingPermalink } from "../shared/view";
 import { needsReadme, snapshotPath, validSummary } from "../shared/data";
 import type { Snapshot, UpdateStatus } from "../shared/types";
 import { displayDescription, englishTopics, isLocale } from "../shared/locale";
@@ -81,4 +81,18 @@ test("edition permalinks require a published snapshot, demo, or loaded weekly re
   assert.equal(editionPermalink("weekly", "live", snapshot, {
     from: "2026-12-11", to: "2026-12-17", availableDays: 2, items: [],
   }), "/?date=2026-12-17&tab=weekly");
+});
+
+test("the briefing shortcut keeps the displayed date and only appears on eligible ranking views", () => {
+  const response = { snapshot, lastRun: null, summaryConfigured: true, update, hasSentBriefing: true };
+  for (const tab of ["highlights", "all"] as const) {
+    assert.equal(sentBriefingPermalink(tab, response), "/?date=2026-12-18&tab=sent");
+  }
+  for (const tab of ["saved", "weekly", "sent"] as const) {
+    assert.equal(sentBriefingPermalink(tab, response), null);
+  }
+  assert.equal(sentBriefingPermalink("all", { ...response, hasSentBriefing: false }), null);
+  assert.equal(sentBriefingPermalink("all", { ...response, snapshot: demo }), null);
+  assert.equal(sentBriefingPermalink("all", { ...response, snapshot: { ...snapshot, status: "preview" } }), null);
+  assert.equal(sentBriefingPermalink("all", null), null);
 });

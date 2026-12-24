@@ -41,6 +41,7 @@ export interface RunStatus {
 
 export interface TrendingResponse {
   snapshot: Snapshot;
+  hasSentBriefing: boolean;
   lastRun: RunStatus | null;
   summaryConfigured: boolean;
   update: UpdateStatus;
