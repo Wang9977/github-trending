@@ -70,7 +70,7 @@ export interface DigestEdition {
   sourceUpdatedAt: string;
   createdAt: string;
   projectCount: number;
-  projects: Array<{ project: Repository; text: string; previouslyPushed: boolean }>;
+  projects: Array<{ project: Repository; text: string; previouslyPushed: boolean }>; // Legacy highlight editions may mark repeats.
 }
 
 export interface AcceptedBriefing {

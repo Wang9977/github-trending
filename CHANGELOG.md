@@ -34,6 +34,10 @@ Generated from the Git history of `main`. Commit subjects are kept in their orig
 
 ## 版本摘要 / Release highlights
 
+## 2026-12-28
+
+- Server 酱早报改为按原始排名推送完整榜单，每个项目附中文简介和 GitHub 链接；历史推送档案保持不变。 / ServerChan briefings now include the full rankings in original order, with a Chinese summary and GitHub link per project. Sent archives are unchanged.
+
 ## 2026-12-24
 
 - 简化榜单首屏：保留搜索和视图切换，将用途、语言、历史日期和刷新集中到可折叠的筛选面板；兴趣、RSS 和备份移到榜单下方。 / Simplified the rankings layout by grouping filters in a collapsible panel and moving interests, RSS, and backups below the rankings.

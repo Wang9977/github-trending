@@ -5,7 +5,7 @@ import { getPlatformProxy } from "wrangler";
 import { handleRequest, runScheduled } from "../worker/index";
 import { reserveModelRequest, syncSnapshot } from "../worker/service";
 import type { Env } from "../worker/service";
-import { createDigestEdition, digestMessage, selectDeliveryProjects, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
+import { createDigestEdition, digestMessage, sendAdminAlert, sendDailyNotification } from "../worker/notifications";
 import type { Snapshot, TrendingResponse } from "../shared/types";
 import { AppError, beijingDate } from "../shared/data";
 
@@ -273,10 +273,10 @@ test("notification is disabled without a key and rejects other key formats", asy
   assert.equal(calls, 0);
 });
 
-test("digest includes three editorial picks, original ranks, a dated link and the source time", async () => {
+test("digest includes the full ranking with ordered GitHub links, summaries, and an upfront search link", async () => {
   await syncSnapshot(env, now, async () => Response.json({
     pubDate: now.toUTCString(),
-    items: Array.from({ length: 6 }, (_, index) => ({
+    items: Array.from({ length: 13 }, (_, index) => ({
       title: `owner/repo-${index}`, url: `https://github.com/owner/repo-${index}`, description: chinese,
     })),
   }));
@@ -285,14 +285,15 @@ test("digest includes three editorial picks, original ranks, a dated link and th
   const snapshot: Snapshot = JSON.parse(row.payload);
   const message = digestMessage(snapshot);
   assert.ok([...message.title].length <= 32);
-  assert.match(message.title, /6个项目/);
-  assert.match(message.desp, /repo-2/);
-  assert.doesNotMatch(message.desp, /repo-3/);
-  assert.match(message.desp, /不是 GitHub 推荐排名/);
-  assert.match(message.desp, /原榜 #/);
-  assert.match(message.desp, /查看 2026-12-14 完整榜单/);
-  assert.match(message.desp, /https:\/\/github-trending-cn\.491988016\.workers\.dev\/\?date=2026-12-14/);
-  assert.match(message.desp, /tab=all/);
+  assert.match(message.title, /全榜 13个项目/);
+  const sections = message.desp.split("\n\n");
+  assert.match(sections[0], /完整榜单共 13 个项目/);
+  assert.match(sections[1], /\?date=2026-12-14&tab=all\)/);
+  const entries = sections.slice(2, 28);
+  assert.deepEqual(entries.filter((_, i) => i % 2 === 0), snapshot.items.map(({ rank, name, url }) =>
+    `### 原榜 #${rank} · [${name}](${url})`));
+  assert.deepEqual(entries.filter((_, i) => i % 2 === 1), Array(13).fill(chinese));
+  assert.equal(sections.filter((section) => section.startsWith("### ")).length, 13);
   assert.match(message.desp, /源数据时间/);
   assert.throws(() => digestMessage({ ...snapshot, source: "demo" }), /完整性/);
 });
@@ -723,26 +724,25 @@ test("rankings advertise only accepted briefing archives for the displayed date"
   assert.equal((await ranking(`?mode=demo&date=${day}`)).hasSentBriefing, false);
 });
 
-test("delivery selection prefers not-yet-pushed projects without modifying ranks", () => {
-  const projects = Array.from({ length: 5 }, (_, index) => ({
+test("all entries keep their original rank and summary previews do not split Unicode characters", () => {
+  const longSummary = `${"中".repeat(84)}🚀后续说明`;
+  const projects = Array.from({ length: 100 }, (_, index) => ({
     rank: index + 1, name: `owner/repo-${index}`, url: `https://github.com/owner/repo-${index}`,
-    description: chinese, summary: chinese, summaryKind: "generated" as const,
+    description: chinese, summary: longSummary, summaryKind: "generated" as const,
     language: "TypeScript", stars: null, forks: null, addedStars: null,
   }));
-  const previous = new Set(["owner/repo-0", "owner/repo-1", "owner/repo-2"]);
-  const selected = selectDeliveryProjects(projects, previous);
-  assert.deepEqual(selected.slice(0, 2).map((item) => item.name), ["owner/repo-3", "owner/repo-4"]);
-  assert.deepEqual(selected.slice(0, 2).map((item) => item.rank), [4, 5]);
   const edition = createDigestEdition({
     date: "2026-12-14", status: "published", source: "community", items: projects,
     sourceUpdatedAt: now.toISOString(), fetchedAt: now.toISOString(), publishedAt: now.toISOString(),
-  }, previous, now);
-  assert.match(edition.desp, /近7日已推，再次上榜/);
-  assert.equal(edition.projects[2].previouslyPushed, true);
-  assert.deepEqual(projects.map((item) => item.rank), [1, 2, 3, 4, 5]);
+  }, now);
+  assert.equal(edition.projectCount, 100);
+  assert.deepEqual(edition.projects.map(({ project }) => project), projects);
+  assert.equal(edition.projects[0].text, `${"中".repeat(84)}🚀…`);
+  assert.equal(edition.desp.match(/^### 原榜 #/gm)?.length, 100);
+  assert.match(edition.desp, /### 原榜 #100 · \[owner\/repo-99\]/);
 });
 
-test("only accepted recent editions influence tomorrow's project selection", async () => {
+test("ServerChan receives and archives the full original order, including repositories sent yesterday", async () => {
   await syncSnapshot(env, now, source());
   const configured = { ...env, SERVERCHAN_SENDKEY: pushKey };
   await sendDailyNotification(configured, now, acceptPush);
@@ -753,11 +753,20 @@ test("only accepted recent editions influence tomorrow's project selection", asy
       title: `owner/${name}`, url: `https://github.com/owner/${name}`, description: chinese,
     })),
   }));
-  await sendDailyNotification(configured, tomorrow, acceptPush);
+  let transmitted = "";
+  await sendDailyNotification(configured, tomorrow, async (_input, init) => {
+    transmitted = new URLSearchParams(String(init?.body)).get("desp") ?? "";
+    return Response.json({ code: 0 });
+  });
   const saved = await env.DB.prepare("SELECT payload FROM digest_editions WHERE date = '2026-12-15'").first<{ payload: string }>();
   assert.ok(saved);
-  const names = JSON.parse(saved.payload).projects.map((entry: { project: { name: string } }) => entry.project.name);
-  assert.deepEqual(names, ["owner/new-a", "owner/new-b", "owner/new-c"]);
+  const edition = JSON.parse(saved.payload) as ReturnType<typeof createDigestEdition>;
+  assert.deepEqual(edition.projects.map(({ project }) => project.name), ["owner/repo", "owner/new-a", "owner/new-b", "owner/new-c"]);
+  assert.deepEqual(edition.projects.map(({ project }) => project.rank), [1, 2, 3, 4]);
+  assert.equal(edition.projects.some(({ previouslyPushed }) => previouslyPushed), false);
+  assert.equal(transmitted, edition.desp);
+  assert.match(transmitted, /### 原榜 #1 · \[owner\/repo\]\(https:\/\/github.com\/owner\/repo\)/);
+  assert.match(transmitted, /### 原榜 #4 · \[owner\/new-c\]\(https:\/\/github.com\/owner\/new-c\)/);
 });
 
 test("health distinguishes availability, preparation and provider acceptance without leaking details", async () => {

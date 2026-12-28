@@ -45,6 +45,9 @@ export default function BriefingPage({ date, demo, locale, onLocaleChange, prefe
         !data ? <p role="status">{t("正在读取已受理的早报档案…", "Loading the accepted briefing…")}</p> : <>
           <p className="edition-status">{t("平台受理时间：", "Accepted by provider: ")}{new Date(data.acceptedAt).toLocaleString(locale, { timeZone: "Asia/Shanghai", hour12: false })}{t("（北京时间）。不代表手机已读。", " (Beijing time). Not a read receipt.")}</p>
           <h2 lang="zh-CN">{data.edition.title}</h2>
+          {data.edition.projects.length < data.edition.projectCount && <p className="schedule-note">
+            {t(`全榜 ${data.edition.projectCount} 个 · 当期实际推送 ${data.edition.projects.length} 个`, `${data.edition.projectCount} in the full rankings · ${data.edition.projects.length} sent in this briefing`)}
+          </p>}
           <div className="projects-grid">{data.edition.projects.map(({ project, text, previouslyPushed }) =>
             <article className="project-card briefing-project" key={project.name}>
               <h2><a href={project.url} target="_blank" rel="noreferrer">{project.name}<ArrowUpRight size={14} /></a></h2>
@@ -53,7 +56,7 @@ export default function BriefingPage({ date, demo, locale, onLocaleChange, prefe
             </article>)}</div>
           <p><a className="fixed-link" href={snapshotPath(data.edition.date, "live", "all")}>{t("查看该日完整榜单（摘要可能经过后续编辑）", "View the full rankings for this date (summaries may have changed)")}<ArrowUpRight size={13} /></a></p>
           <details className="source-details"><summary>{t("查看实际推送原文", "View the original message (Chinese)")}</summary><pre lang="zh-CN">{data.edition.desp}</pre></details>
-          <p className="schedule-note">{t("历史早报不倒推补造；重复推荐判断仅使用功能启用后、已受理的推送档案。", "Older briefings are not recreated. Repeat recommendations are based only on accepted messages in this archive.")}</p>
+          <p className="schedule-note">{t("历史早报不补造；旧版早报只推精选，档案保留当时实际发送的项目。", "Missing briefings are not recreated. Older editions that sent highlights retain only the projects originally sent.")}</p>
         </>}
     </main>
   </>;
