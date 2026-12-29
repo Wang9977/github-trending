@@ -1,7 +1,7 @@
 import { AppError, SITE_URL, beijingDate, isRecord, snapshotPath, validSummary } from "../shared/data";
-import type { DigestEdition, Snapshot } from "../shared/types";
+import type { DigestEdition, Repository, Snapshot } from "../shared/types";
 import type { Env } from "./service";
-import { decorateSnapshot, discoveryLabel } from "../shared/discovery";
+import { decorateSnapshot, discoveryLabel, shiftDate, topicsFor } from "../shared/discovery";
 import { readHistory } from "./history";
 
 type NotificationKind = "digest" | "delay" | "admin";
@@ -18,12 +18,45 @@ interface Message {
 }
 
 const MAX_ATTEMPTS = 3;
+const starFormat = new Intl.NumberFormat("zh-CN");
+const agentScenarios = [
+  [/PDF|Office|文档转换/i, /转(?:换|成)|convert|extract|parse|Markdown/i,
+    "如果 Agent 要读 PDF 或 Office 文档，可先拿一份样本验证转换结果是否满足下游处理需求。"],
+  [/MCP|model context protocol/i, /移动端|iPhone|Android|mobile apps?/i,
+    "如果在做移动端 Agent，可先用测试应用验证一条操作流程，评估接入成本。"],
+  [/MCP|model context protocol/i, /(?:server|client|tool|sdk)|(?:服务端|客户端|工具|协议)/i,
+    "如果在做 MCP 集成，可先对照 README 核对它的角色和接口是否与你的 Agent 兼容。"],
+  [/agent evaluations?|智能体评测/i, /benchmark|test|evaluate|基准|测试|评测/i,
+    "如果在比较 Agent 的表现，可先核对项目的评测任务和指标是否贴近你的业务。"],
+  [/coding agents?|编码代理/i, /会话|项目文件|代码|session|repository|code/i,
+    "如果在搭建编码 Agent 工作流，可先用一个小项目评估它与现有开发流程是否匹配。"],
+] as const;
 
 function markdownText(text: string): string {
   return text.replace(/[\r\n]+/g, " ").replace(/[\\`*_{}[\]<>]/g, "\\$&");
 }
 
-export function createDigestEdition(snapshot: Snapshot, now = new Date()): DigestEdition {
+function repositoryLink(item: Repository): string {
+  return `[${markdownText(item.name)}](${item.url})`;
+}
+
+function agentQuickRead(items: Repository[]): string[] {
+  const notes: string[] = [];
+  const used = new Set<string>();
+  for (const item of items) {
+    const topics = topicsFor(item);
+    if (item.summaryLimited || !topics.includes("ai-agent") || topics.includes("security")) continue;
+    const evidence = `${item.description}\n${item.summary}`;
+    const scenario = agentScenarios.find(([topic, capability]) => topic.test(evidence) && capability.test(evidence));
+    if (!scenario || used.has(scenario[2])) continue;
+    used.add(scenario[2]);
+    notes.push(`- ${repositoryLink(item)}（原榜 #${item.rank}）：${scenario[2]}`);
+    if (notes.length === 3) break;
+  }
+  return notes;
+}
+
+export function createDigestEdition(snapshot: Snapshot, now = new Date(), prior?: Snapshot): DigestEdition {
   if (snapshot.status !== "published" || snapshot.source !== "community" || !snapshot.items.length ||
       !snapshot.items.every((item, index) =>
         validSummary(item.summary) && item.rank === index + 1 &&
@@ -37,8 +70,31 @@ export function createDigestEdition(snapshot: Snapshot, now = new Date()): Diges
   });
   const projects = entries.map(({ project: item, text }) => {
     const label = discoveryLabel(item);
-    return `### 原榜 #${item.rank} · [${markdownText(item.name)}](${item.url})${label ? ` · ${label}` : ""}\n\n${markdownText(text)}${item.summaryLimited ? "（资料有限）" : ""}`;
+    const metadata = [
+      item.language?.trim() ? markdownText(item.language.trim()) : null,
+      item.addedStars === null ? null : `本期新增 ★ ${starFormat.format(item.addedStars)}`,
+    ].filter(Boolean);
+    return [
+      `### 原榜 #${item.rank} · ${repositoryLink(item)}${label ? ` · ${label}` : ""}`,
+      ...(metadata.length ? [metadata.join(" · ")] : []),
+      `${markdownText(text)}${item.summaryLimited ? "（资料有限）" : ""}`,
+    ].join("\n\n");
   });
+  const changes = [`今日全榜 ${entries.length} 个项目。`];
+  if (prior?.source === "community" && prior.status === "published" &&
+      prior.date === shiftDate(snapshot.date, -1) && prior.items.length) {
+    const yesterday = new Set(prior.items.map((item) => item.name.toLowerCase()));
+    const newCount = snapshot.items.filter((item) => !yesterday.has(item.name.toLowerCase())).length;
+    changes.push(`相比昨日本站榜单，新上榜 ${newCount} 个。`);
+  }
+  let leader: Repository | undefined;
+  for (const item of snapshot.items) {
+    if (item.addedStars !== null && item.addedStars > (leader?.addedStars ?? 0)) leader = item;
+  }
+  if (leader?.addedStars != null) {
+    changes.push(`本期新增 Star 最多：${repositoryLink(leader)}（原榜 #${leader.rank}，★ ${starFormat.format(leader.addedStars)}）。`);
+  }
+  const quickRead = agentQuickRead(snapshot.items);
   const sourceTime = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false,
@@ -48,8 +104,11 @@ export function createDigestEdition(snapshot: Snapshot, now = new Date()): Diges
     createdAt: now.toISOString(), projectCount: entries.length, projects: entries,
     title: `开源早报｜${snapshot.date}｜全榜 ${entries.length}个项目`,
     desp: [
-      `今日完整榜单共 ${entries.length} 个项目，按原始排名展示。点击项目名打开对应 GitHub 仓库。`,
       `[查看 ${snapshot.date} 完整榜单（可搜索）](${new URL(snapshotPath(snapshot.date, "live", "all"), SITE_URL)})`,
+      "## 今日变化",
+      changes.join("\n\n"),
+      ...(quickRead.length ? ["## Agent 工程速读", quickRead.join("\n")] : []),
+      "## 完整榜单",
       ...projects,
       `[查看实际早报档案](${SITE_URL}?date=${snapshot.date}&tab=sent)`,
       `源数据时间：${sourceTime}（北京时间）。保留 GitHub Trending 上游顺序，中文简介由模型整理。`,
@@ -95,10 +154,12 @@ export async function sendDailyNotification(env: Env, now = new Date(), fetcher:
   const row = existing ? null : await env.DB.prepare("SELECT payload FROM snapshots WHERE date = ?")
     .bind(day).first<{ payload: string }>();
   const saved: Snapshot | null = row ? JSON.parse(row.payload) : null;
-  const snapshot = saved ? decorateSnapshot(saved, await readHistory(env.DB, day, 8)) : null;
+  const history = saved ? await readHistory(env.DB, day, 8) : [];
+  const snapshot = saved ? decorateSnapshot(saved, history) : null;
   if (snapshot && snapshot.date !== day) throw new AppError("快照日期不一致，未发送早报");
   if (existing && existing.date !== day) throw new AppError("推送档案日期不一致，未发送早报");
-  const edition = existing ?? (snapshot ? createDigestEdition(snapshot, now) : null);
+  const edition = existing ?? (snapshot ? createDigestEdition(snapshot, now,
+    history.find((entry) => entry.date === shiftDate(day, -1))) : null);
   const kind: NotificationKind = edition ? "digest" : "delay";
   const message: Message = edition ? { title: edition.title, desp: edition.desp } : {
     title: `开源早报｜${day}｜更新稍有延迟`,

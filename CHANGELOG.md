@@ -35,6 +35,10 @@ Generated from the Git history of `main`. Commit subjects are kept in their orig
 
 ## 版本摘要 / Release highlights
 
+## 2026-12-29
+
+- 微信全榜早报增加今日变化、Agent 工程速读，以及每个项目的语言和本期新增 Star。 / Full-ranking WeChat briefings now include daily changes, Agent engineering use cases, and per-project language and star growth when available.
+
 ## 2026-12-28
 
 - Server 酱早报改为按原始排名推送完整榜单，每个项目附中文简介和 GitHub 链接；历史推送档案保持不变。 / ServerChan briefings now include the full rankings in original order, with a Chinese summary and GitHub link per project. Sent archives are unchanged.

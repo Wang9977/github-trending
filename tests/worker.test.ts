@@ -278,6 +278,7 @@ test("digest includes the full ranking with ordered GitHub links, summaries, and
     pubDate: now.toUTCString(),
     items: Array.from({ length: 13 }, (_, index) => ({
       title: `owner/repo-${index}`, url: `https://github.com/owner/repo-${index}`, description: chinese,
+      ...(index === 0 ? { language: "Python", addStars: "1,850" } : {}),
     })),
   }));
   const row = await env.DB.prepare("SELECT payload FROM snapshots").first<{ payload: string }>();
@@ -287,13 +288,16 @@ test("digest includes the full ranking with ordered GitHub links, summaries, and
   assert.ok([...message.title].length <= 32);
   assert.match(message.title, /全榜 13个项目/);
   const sections = message.desp.split("\n\n");
-  assert.match(sections[0], /完整榜单共 13 个项目/);
-  assert.match(sections[1], /\?date=2026-12-14&tab=all\)/);
-  const entries = sections.slice(2, 28);
-  assert.deepEqual(entries.filter((_, i) => i % 2 === 0), snapshot.items.map(({ rank, name, url }) =>
+  assert.match(sections[0], /\?date=2026-12-14&tab=all\)/);
+  assert.equal(sections[1], "## 今日变化");
+  assert.match(message.desp, /今日全榜 13 个项目/);
+  assert.match(message.desp, /本期新增 Star 最多：\[owner\/repo-0\].*★ 1,850/);
+  assert.doesNotMatch(message.desp, /相比昨日|Agent 工程速读/);
+  const entries = sections.slice(sections.indexOf("## 完整榜单") + 1);
+  assert.deepEqual(entries.filter((section) => section.startsWith("### ")), snapshot.items.map(({ rank, name, url }) =>
     `### 原榜 #${rank} · [${name}](${url})`));
-  assert.deepEqual(entries.filter((_, i) => i % 2 === 1), Array(13).fill(chinese));
-  assert.equal(sections.filter((section) => section.startsWith("### ")).length, 13);
+  assert.equal(entries.filter((section) => section === chinese).length, 13);
+  assert.deepEqual(entries.filter((section) => section.includes("本期新增")), ["Python · 本期新增 ★ 1,850"]);
   assert.match(message.desp, /源数据时间/);
   assert.throws(() => digestMessage({ ...snapshot, source: "demo" }), /完整性/);
 });
@@ -765,8 +769,42 @@ test("ServerChan receives and archives the full original order, including reposi
   assert.deepEqual(edition.projects.map(({ project }) => project.rank), [1, 2, 3, 4]);
   assert.equal(edition.projects.some(({ previouslyPushed }) => previouslyPushed), false);
   assert.equal(transmitted, edition.desp);
+  assert.match(transmitted, /相比昨日本站榜单，新上榜 3 个/);
   assert.match(transmitted, /### 原榜 #1 · \[owner\/repo\]\(https:\/\/github.com\/owner\/repo\)/);
   assert.match(transmitted, /### 原榜 #4 · \[owner\/new-c\]\(https:\/\/github.com\/owner\/new-c\)/);
+});
+
+test("Agent quick read only includes supported distinct scenarios and never changes the full ranking", () => {
+  const inputs = [
+    ["docs", "处理智能体工作流中的 PDF 和 Office 文档，转换为 Markdown 供下游使用。"],
+    ["similar-docs", "将 PDF 文档转换为 Markdown，接入现有的智能体工作流。"],
+    ["mobile", "为移动端 Agent 提供 MCP 工具，并可接入 Android 应用。"],
+    ["mcp", "提供用于智能体的 MCP 服务端工具，方便统一管理开发流程。"],
+    ["coding", "提供编码代理的命令行界面，可查看代码项目文件和当前会话。"],
+    ["generic", "这是一套用于人工智能研究的通用工具，提供示例和开发者文档。"],
+    ["limited", "提供用于智能体的 MCP 客户端，支持开发者调试流程。"],
+    ["security", "用于红队的 MCP 服务端，面向智能体工作流和安全测试。"],
+  ] as const;
+  const snapshot: Snapshot = {
+    date: "2026-12-14", status: "published", source: "community",
+    sourceUpdatedAt: now.toISOString(), fetchedAt: now.toISOString(), publishedAt: now.toISOString(),
+    items: inputs.map(([name, summary], index) => ({
+      rank: index + 1, name: `owner/${name}`, url: `https://github.com/owner/${name}`,
+      description: summary, summary, summaryKind: "generated", summaryLimited: name === "limited",
+      language: null, stars: null, forks: null, addedStars: null,
+    })),
+  };
+  const today = createDigestEdition(snapshot, now, { ...snapshot, date: "2026-12-12" });
+  const quickRead = today.desp.split("## Agent 工程速读\n\n")[1]?.split("\n\n## 完整榜单")[0] ?? "";
+  assert.deepEqual([...quickRead.matchAll(/^- \[(owner\/[^\]]+)\]/gm)].map((match) => match[1]),
+    ["owner/docs", "owner/mobile", "owner/mcp"]);
+  assert.match(quickRead, /一份样本验证转换结果/);
+  assert.doesNotMatch(today.desp, /相比昨日|本期新增/);
+  assert.deepEqual(today.projects.map(({ project }) => project.rank), [1, 2, 3, 4, 5, 6, 7, 8]);
+
+  const excluded = createDigestEdition({ ...snapshot, items: snapshot.items.slice(-2).map((item, index) =>
+    ({ ...item, rank: index + 1 })) }, now);
+  assert.doesNotMatch(excluded.desp, /Agent 工程速读/);
 });
 
 test("health distinguishes availability, preparation and provider acceptance without leaking details", async () => {
