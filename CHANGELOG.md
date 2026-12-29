@@ -12,6 +12,7 @@ Generated from the Git history of `main`. Commit subjects are kept in their orig
 
 <!-- BEGIN GENERATED COMMIT HISTORY -->
 
+- 2026-12-29 · `df8d89e14d82` · feat: enrich daily WeChat rankings briefings
 - 2026-12-28 · `0a7ab767d057` · feat: send full rankings in WeChat briefings
 - 2026-12-24 · `2484c4dcac2c` · feat: simplify rankings and surface sent briefings
 - 2026-12-23 · `b1116a44be57` · feat: automate changelog updates and harden operations
